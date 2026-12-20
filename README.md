@@ -1,6 +1,58 @@
-# Helm
+<p align="center">
+  <img src="docs/assets/logo.svg" alt="Helm" width="96">
+</p>
 
-Safe, approval-gated commands to equipment.
+<h1 align="center">Helm</h1>
 
-Part of the areed145 operating system stack (Lattice, Relay, Sigint, Dispatch, Helm, Seer, Conn). The first
-skeleton, its docs and the handover arrive in the first pull request.
+<p align="center">Change the world safely, and keep a record of every change.</p>
+
+Helm is the control layer for a stack of small services (Lattice, Relay, Sigint, Dispatch, Helm, Seer, Conn), at two
+houses and in an oil and gas operations center alike. Everything that changes equipment (lights, locks, HVAC at
+home; valves and setpoints at work) goes through Helm, never through an ordinary subscription:
+
+- **Commands as requests:** a target (a Lattice entity), an action, parameters, who asked and why.
+- **Policies:** the first policy that matches decides how many approvals a command needs and from which roles. A
+  command no policy matches is refused.
+- **Limits and interlocks:** parameter ranges, time windows, lockouts and rate limits, checked when a command is
+  asked for and again just before it runs.
+- **Dry runs:** see which policy applies, what would stop it, and exactly what the adapter would send.
+- **Adapters as plug-ins:** Home Assistant today; work adapters (OPC UA through a DMZ) later. Only adapters touch
+  equipment.
+- **An audit log** chained by hash, so an edited or deleted row shows, and every step published on Relay as
+  `control.<site>.command.*`.
+- **An HTTP API, an MCP server, a command line and a console.** Agents can preview and request; only people approve.
+
+## The guiding principle
+
+> **Helm owns changing the world safely: approvals, interlocks, limits and a record of every command.** **It owns
+> nothing about deciding to change it.**
+
+See [Principle and scope](docs/how-it-works/scope.md).
+
+## Quick start
+
+```bash
+pip install "helm-control[all] @ git+https://github.com/areed145/helm"
+helm demo                                                    # a light, a lock that needs approval, a limit
+helm -c examples/helm.local.yaml preview ent_01JTHERMO climate.set_temperature '{"temperature": 30}'
+helm -c examples/helm.local.yaml serve                       # API and console on http://localhost:8102
+```
+
+The example config uses the `log` adapter, so nothing in the house changes until you route actions to a real one.
+
+## Docs
+
+- [Overview](docs/index.md) · [Getting started](docs/getting-started/index.md) · [Configuration](docs/getting-started/configuration.md)
+- [Principle and scope](docs/how-it-works/scope.md) · [Commands](docs/how-it-works/commands.md) · [Policies](docs/how-it-works/policies.md) · [Adapters](docs/how-it-works/adapters.md) · [The audit log](docs/how-it-works/audit.md)
+- [HTTP API](docs/reference/api.md) · [MCP server](docs/reference/mcp.md) · [Events on Relay](docs/reference/events.md)
+- [Project status and next steps](docs/project/index.md)
+
+The styled site is at [areed145.github.io/helm](https://areed145.github.io/helm/). Run `mkdocs serve` to preview it.
+
+## Development
+
+```bash
+python3 -m venv .venv && . .venv/bin/activate
+pip install -e ".[dev,docs]"
+pytest -q && ruff check . && mypy
+```

@@ -1,0 +1,34 @@
+# One node on a laptop, alone: no NATS, and the "log" adapter, so nothing in the house changes.
+site: local
+store: "sqlite:///helm.db"
+relay: {enabled: false, kinds: [examples/kinds]}
+http: {port: 8102}
+
+roles:
+  adam: [owners]
+
+adapters:
+  house: {type: log}
+  # The real thing, at the lake house:
+  # lake-ha:
+  #   type: homeassistant
+  #   url: "http://homeassistant.local:8123"
+  #   token: "${LAKE_HA_TOKEN}"
+  #   entities: {ent_01JPORCH: light.porch, ent_01JFRONTDOOR: lock.front_door, ent_01JTHERMO: climate.living_room}
+
+routes:
+  - {match: {action: "*"}, adapter: house}
+
+policies:
+  - name: locks
+    match: {action: "lock.*"}
+    approvals: 1
+    approvers: [owners]
+    expires: 15m
+    interlocks: [{type: window, start: "06:00", end: "23:30"}]
+  - name: thermostat
+    match: {action: "climate.set_temperature"}
+    limits: {temperature: {min: 15, max: 26, required: true}}
+    max_per_hour: 6
+  - name: lights
+    match: {action: "light.*"}

@@ -1,0 +1,77 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "helm-control"
+version = "0.1.0"
+description = "Control: safe, approval-gated commands to equipment, with interlocks, limits, dry runs and an audit log"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Proprietary" }
+authors = [{ name = "Adam Reed" }]
+dependencies = [
+  "relay-bus @ git+https://github.com/areed145/relay",
+  "pydantic>=2.6",
+  "httpx>=0.27",
+  "PyYAML>=6.0",
+  "fastapi>=0.110",
+  "uvicorn[standard]>=0.29",
+]
+
+[project.optional-dependencies]
+mcp = ["fastmcp>=2.10"]
+postgres = ["psycopg[binary]>=3.1"]
+docs = ["mkdocs-material>=9.5,<10"]
+dev = [
+  "pytest>=8",
+  "pytest-asyncio>=0.23",
+  "ruff>=0.5",
+  "mypy>=1.10",
+  "types-PyYAML",
+  "fastmcp>=2.10",
+]
+all = ["helm-control[mcp,postgres]"]
+
+[project.scripts]
+helm = "helm.cli:main"
+
+# Adapters and interlocks are plug-ins: a package adds one by declaring an entry point in these groups.
+[project.entry-points."helm.adapters"]
+log = "helm.adapters:LogAdapter"
+homeassistant = "helm.adapters:HomeAssistantAdapter"
+
+[project.entry-points."helm.interlocks"]
+window = "helm.policy:Window"
+lockout = "helm.policy:Lockout"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/helm"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-q"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 130
+target-version = "py311"
+extend-exclude = ["branding"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["src/helm"]
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["relay", "relay.*", "nats.*", "fastmcp.*", "psycopg.*", "uvicorn.*"]
+ignore_missing_imports = true

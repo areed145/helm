@@ -1,0 +1,143 @@
+"""Policies: which commands are allowed, how many approvals they need, and the limits and interlocks they must pass.
+
+The first policy whose ``match`` fits a command decides. A command no policy matches is blocked: Helm refuses by
+default. Everything here is configuration.
+
+    policies:
+      - name: locks
+        match: {action: "lock.*"}
+        approvals: 1
+        approvers: [owners]
+        interlocks: [{type: window, start: "07:00", end: "22:00"}]
+      - name: thermostat
+        match: {action: "climate.set_temperature"}
+        limits: {temperature: {min: 15, max: 26}}
+        max_per_hour: 6
+      - name: lights
+        match: {action: "light.*"}
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, time
+from fnmatch import fnmatchcase
+from typing import Any, Protocol
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from .models import Command
+from .plugins import load
+
+
+class Match(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: str = "*"
+    target: str = "*"
+
+    def fits(self, cmd: Command) -> bool:
+        return fnmatchcase(cmd.action, self.action) and fnmatchcase(cmd.target, self.target)
+
+
+class Limit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    min: float | None = None
+    max: float | None = None
+    allowed: list[Any] | None = None
+    required: bool = False
+
+
+class Policy(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    match: Match = Field(default_factory=Match)
+    approvals: int = Field(0, ge=0)
+    approvers: list[str] = Field(default_factory=list)
+    limits: dict[str, Limit] = Field(default_factory=dict)
+    interlocks: list[dict[str, Any]] = Field(default_factory=list)
+    max_per_hour: int | None = Field(None, ge=1)
+    expires: str = "1h"
+
+
+class Interlock(Protocol):
+    """A condition that must hold when a command is requested and again just before it runs."""
+
+    async def check(self, cmd: Command, at: datetime) -> str | None:
+        """``None`` if the command may proceed, else the reason it may not."""
+        ...
+
+
+class Window:
+    """Allow commands only between ``start`` and ``end`` (local wall-clock ``HH:MM``; wraps past midnight)."""
+
+    def __init__(self, start: str, end: str) -> None:
+        self.start, self.end = time.fromisoformat(start), time.fromisoformat(end)
+
+    async def check(self, cmd: Command, at: datetime) -> str | None:
+        t = at.astimezone().time()
+        inside = self.start <= t < self.end if self.start <= self.end else (t >= self.start or t < self.end)
+        return None if inside else f"outside the allowed window {self.start:%H:%M}-{self.end:%H:%M}"
+
+
+class Lockout:
+    """Refuse every matching command, with a reason: a maintenance lockout, a site that is unattended."""
+
+    def __init__(self, reason: str = "locked out") -> None:
+        self.reason = reason
+
+    async def check(self, cmd: Command, at: datetime) -> str | None:
+        return self.reason
+
+
+def build_interlock(raw: dict[str, Any]) -> Interlock:
+    opts = {k: v for k, v in raw.items() if k != "type"}
+    kind = raw.get("type", "")
+    if kind == "window":
+        return Window(**opts)
+    if kind == "lockout":
+        return Lockout(**opts)
+    cls = load("helm.interlocks", kind)
+    il: Interlock = cls(**opts)
+    return il
+
+
+def check_limits(policy: Policy, params: dict[str, Any]) -> list[str]:
+    out: list[str] = []
+    for name, lim in policy.limits.items():
+        if name not in params:
+            if lim.required:
+                out.append(f"{name} is required")
+            continue
+        v = params[name]
+        if lim.allowed is not None and v not in lim.allowed:
+            out.append(f"{name}={v!r} is not one of {lim.allowed}")
+        if lim.min is not None or lim.max is not None:
+            if not isinstance(v, int | float) or isinstance(v, bool):
+                out.append(f"{name}={v!r} is not a number")
+            elif lim.min is not None and v < lim.min:
+                out.append(f"{name}={v} is below the limit {lim.min:g}")
+            elif lim.max is not None and v > lim.max:
+                out.append(f"{name}={v} is above the limit {lim.max:g}")
+    return out
+
+
+class Policies:
+    def __init__(self, policies: list[Policy]) -> None:
+        names = [p.name for p in policies]
+        if len(names) != len(set(names)):
+            raise ValueError("policy names must be unique")
+        self.policies = policies
+        self._interlocks = {p.name: [build_interlock(i) for i in p.interlocks] for p in policies}
+
+    def find(self, cmd: Command) -> Policy | None:
+        return next((p for p in self.policies if p.match.fits(cmd)), None)
+
+    async def checks(self, policy: Policy, cmd: Command, at: datetime) -> list[str]:
+        """Every reason the command may not run now: its limits, then its interlocks."""
+        out = check_limits(policy, cmd.params)
+        for il in self._interlocks[policy.name]:
+            if (why := await il.check(cmd, at)) is not None:
+                out.append(why)
+        return out

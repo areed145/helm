@@ -1,0 +1,97 @@
+from __future__ import annotations
+
+from datetime import timedelta
+
+import pytest
+
+from helm.db import now
+from helm.models import CommandState
+from helm.service import CommandError, HelmService
+
+from .conftest import calls
+
+
+async def test_no_approval_runs_at_once(svc: HelmService) -> None:
+    c = await svc.request("ent_PORCH", "light.turn_on", {"brightness_pct": 40}, requested_by="seer")
+    assert c.state is CommandState.SUCCEEDED and c.policy == "lights" and c.adapter == "house"
+    assert calls(svc) == [{"target": "ent_PORCH", "action": "light.turn_on", "params": {"brightness_pct": 40}}]
+
+
+async def test_approvals(svc: HelmService) -> None:
+    c = await svc.request("ent_DOOR", "lock.unlock", requested_by="adam", reason="plumber")
+    assert c.state is CommandState.PENDING and c.approvals_needed == 2
+    with pytest.raises(CommandError, match="own command"):
+        await svc.approve(c.id, "adam")
+    with pytest.raises(CommandError, match="roles"):
+        await svc.approve(c.id, "cal")
+    c = await svc.approve(c.id, "bea")
+    assert c.state is CommandState.PENDING and calls(svc) == []
+    with pytest.raises(CommandError, match="already"):
+        await svc.approve(c.id, "bea")
+    c = await svc.approve(c.id, "dee", roles=["owners"])
+    assert c.state is CommandState.SUCCEEDED and len(calls(svc)) == 1
+    with pytest.raises(CommandError):
+        await svc.reject(c.id, "bea")
+
+
+async def test_reject_cancel_expire(svc: HelmService) -> None:
+    a = await svc.request("ent_DOOR", "lock.lock", requested_by="adam")
+    assert (await svc.reject(a.id, "bea", "not now")).state is CommandState.REJECTED
+    b = await svc.request("ent_DOOR", "lock.lock", requested_by="adam")
+    with pytest.raises(CommandError):
+        await svc.cancel(b.id, "bea")
+    assert (await svc.cancel(b.id, "adam")).state is CommandState.CANCELLED
+    c = await svc.request("ent_DOOR", "lock.lock", requested_by="adam")
+    assert svc.expire() == []
+    assert svc.expire(now() + timedelta(hours=2)) == [c.id]
+    assert svc.get(c.id).state is CommandState.EXPIRED and calls(svc) == []
+
+
+async def test_blocked_by_limits_interlocks_rate_and_default_deny(svc: HelmService) -> None:
+    hot = await svc.request("ent_T", "climate.set_temperature", {"temperature": 30}, requested_by="seer")
+    assert hot.state is CommandState.BLOCKED and "above the limit 26" in hot.reasons[0]
+    valve = await svc.request("ent_V", "valve.close", requested_by="seer")
+    assert valve.reasons == ["plant in maintenance"]
+    nothing = await svc.request("ent_X", "siren.on", requested_by="seer")
+    assert nothing.reasons == ["no policy allows this command"]
+    for _ in range(2):
+        ok = await svc.request("ent_T", "climate.set_temperature", {"temperature": 20}, requested_by="s")
+        assert ok.state is CommandState.SUCCEEDED
+    third = await svc.request("ent_T", "climate.set_temperature", {"temperature": 20}, requested_by="s")
+    assert third.state is CommandState.BLOCKED and "per hour" in third.reasons[0]
+    assert len(calls(svc)) == 2
+
+
+async def test_preview_changes_nothing(svc: HelmService) -> None:
+    p = await svc.preview("ent_T", "climate.set_temperature", {"temperature": 10})
+    assert p["allowed"] is False and p["policy"] == "thermostat" and p["would"]["params"] == {"temperature": 10}
+    ok = await svc.preview("ent_DOOR", "lock.unlock")
+    assert ok["allowed"] is True and ok["approvals_needed"] == 2
+    assert svc.commands() == [] and calls(svc) == []
+
+
+async def test_failure_is_recorded(svc: HelmService) -> None:
+    class Boom:
+        name = "boom"
+
+        async def dry_run(self, cmd: object) -> dict[str, object]:
+            return {}
+
+        async def execute(self, cmd: object) -> dict[str, object]:
+            raise RuntimeError("relay stuck")
+
+    svc.adapters["house"] = Boom()
+    c = await svc.request("ent_PORCH", "light.turn_on", requested_by="seer")
+    assert c.state is CommandState.FAILED and "relay stuck" in c.reasons[0]
+
+
+async def test_audit_chain_and_events(svc: HelmService) -> None:
+    c = await svc.request("ent_PORCH", "light.turn_off", requested_by="seer")
+    events = [e["event"] for e in svc.audit.entries(c.id)]
+    assert events == ["requested", "started", "succeeded"]
+    assert svc.audit.verify()["ok"] is True
+    svc.db.execute("UPDATE helm_audit SET actor = 'someone else' WHERE seq = 2")
+    assert svc.audit.verify() == {"ok": False, "rows": 1, "broken_at": 2}
+    await svc.outbox.flush()
+    assert [e.kind for e in svc.bus.published] == [  # type: ignore[attr-defined]
+        "control.command.requested", "control.command.started", "control.command.succeeded"]
