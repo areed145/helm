@@ -1,0 +1,30 @@
+# Helm's events on Relay: control.<site>.command.*. Register these at the hub.
+kinds:
+  - kind: control.command.requested
+    description: Someone asked for a command
+    versions:
+      1: &cmd {type: object, required: [command_id, target, action, state], properties: {command_id: {type: string}, target: {type: string}, action: {type: string}, state: {type: string}}}
+  - kind: control.command.blocked
+    description: Policy, a limit or an interlock refused a command
+    versions: {1: *cmd}
+  - kind: control.command.approved
+    description: One approval was added
+    versions: {1: *cmd}
+  - kind: control.command.rejected
+    description: An approver said no
+    versions: {1: *cmd}
+  - kind: control.command.cancelled
+    description: The requester withdrew it
+    versions: {1: *cmd}
+  - kind: control.command.expired
+    description: Nobody approved it in time
+    versions: {1: *cmd}
+  - kind: control.command.started
+    description: The command was handed to its adapter
+    versions: {1: *cmd}
+  - kind: control.command.succeeded
+    description: The adapter carried it out
+    versions: {1: *cmd}
+  - kind: control.command.failed
+    description: The adapter could not carry it out
+    versions: {1: *cmd}

@@ -1,0 +1,52 @@
+"""Commands: a request to change something, and everything that happened to it."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from enum import StrEnum
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+
+class CommandState(StrEnum):
+    PENDING = "pending"        # waiting for approvals
+    BLOCKED = "blocked"        # refused by policy, a limit or an interlock; never ran
+    REJECTED = "rejected"      # an approver said no
+    CANCELLED = "cancelled"    # the requester withdrew it
+    EXPIRED = "expired"        # nobody approved it in time
+    RUNNING = "running"        # sent to its adapter
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+    @property
+    def final(self) -> bool:
+        return self not in (CommandState.PENDING, CommandState.RUNNING)
+
+
+class Approval(BaseModel):
+    by: str
+    at: datetime
+    note: str = ""
+
+
+class Command(BaseModel):
+    id: str
+    target: str = Field(description="The Lattice entity id the command acts on")
+    action: str = Field(description="What to do, such as 'light.turn_on' or 'valve.set_position'")
+    params: dict[str, Any] = Field(default_factory=dict)
+    requested_by: str
+    reason: str = ""
+    case_id: str | None = None
+    correlation: str | None = None
+    adapter: str | None = None
+    policy: str | None = None
+    approvals_needed: int = 0
+    approvers: list[str] = Field(default_factory=list, description="Roles that may approve; empty means anyone else")
+    approvals: list[Approval] = Field(default_factory=list)
+    state: CommandState = CommandState.PENDING
+    reasons: list[str] = Field(default_factory=list, description="Why it was blocked, rejected or failed")
+    result: dict[str, Any] | None = None
+    created: datetime
+    updated: datetime
+    expires: datetime | None = None

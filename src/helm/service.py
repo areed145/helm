@@ -1,0 +1,286 @@
+"""``HelmService``: request, preview, approve, reject, cancel and run commands, shared by the API, MCP and CLI.
+
+A command's path: route it to an adapter, find the first policy that matches, check its limits and interlocks, then
+wait for approvals (if the policy needs any), check again, and run. Every step goes to the hash-chained audit log
+and, through the outbox, to Relay as ``control.<site>.command.*``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+from datetime import datetime, timedelta
+from typing import Any
+
+from relay import new_id
+
+from .adapters import Adapter, AdapterError, build_adapter
+from .audit import AuditLog
+from .bus import Bus, Outbox
+from .config import Config
+from .db import Database, dumps, iso, loads, now, parse_time
+from .models import Approval, Command, CommandState
+from .policy import Policies, Policy
+from .settings import parse_duration
+
+log = logging.getLogger("helm.service")
+
+DDL = """
+CREATE TABLE IF NOT EXISTS helm_commands (
+  id      TEXT PRIMARY KEY,
+  target  TEXT NOT NULL,
+  action  TEXT NOT NULL,
+  state   TEXT NOT NULL,
+  body    TEXT NOT NULL,
+  created TEXT NOT NULL,
+  expires TEXT
+);
+CREATE INDEX IF NOT EXISTS helm_commands_state ON helm_commands (state, created)
+"""
+
+
+class CommandError(ValueError):
+    """A request that can't be done as asked: approving your own command, approving twice, a finished command."""
+
+
+class HelmService:
+    def __init__(self, cfg: Config, db: Database, bus: Bus, adapters: dict[str, Adapter] | None = None) -> None:
+        self.cfg = cfg
+        self.db = db
+        self.bus = bus
+        db.script(DDL)
+        self.audit = AuditLog(db)
+        self.outbox = Outbox(db, bus, domain="control")
+        self.policies = Policies(cfg.policies)
+        self.adapters: dict[str, Adapter] = adapters if adapters is not None else {
+            name: build_adapter(name, raw) for name, raw in cfg.adapters.items()}
+        for r in cfg.routes:
+            if r.adapter not in self.adapters:
+                raise ValueError(f"route to unknown adapter {r.adapter!r}")
+        self._tasks: list[asyncio.Task[None]] = []
+
+    # -- lifecycle -------------------------------------------------------------------------------------------
+    async def start(self) -> None:
+        self._tasks.append(asyncio.create_task(self.connect(), name="helm-connect"))
+        self._tasks.append(asyncio.create_task(self._sweeper(), name="helm-expiry"))
+
+    async def connect(self) -> None:
+        await self.bus.start()
+        self.outbox.start()
+
+    async def _sweeper(self) -> None:
+        every = parse_duration(self.cfg.sweep).total_seconds()
+        while True:
+            await asyncio.sleep(every)
+            with contextlib.suppress(Exception):
+                self.expire()
+
+    async def stop(self) -> None:
+        for t in self._tasks:
+            t.cancel()
+        for t in self._tasks:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await t
+        await self.outbox.stop()
+        await self.bus.close()
+
+    def info(self) -> dict[str, Any]:
+        return {"site": self.cfg.site, "relay": self.cfg.relay.enabled, "connected": self.bus.connected,
+                "unsent_events": self.outbox.unsent(), "policies": [p.name for p in self.policies.policies],
+                "adapters": sorted(self.adapters), "audit": self.audit.verify()}
+
+    # -- storage ---------------------------------------------------------------------------------------------
+    def _save(self, cmd: Command, *, new: bool = False) -> None:
+        cmd.updated = now()
+        body = dumps(cmd.model_dump(mode="json"))
+        if new:
+            self.db.execute("INSERT INTO helm_commands (id, target, action, state, body, created, expires) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            (cmd.id, cmd.target, cmd.action, cmd.state.value, body, iso(cmd.created), iso(cmd.expires)))
+        else:
+            self.db.execute("UPDATE helm_commands SET state = ?, body = ? WHERE id = ?", (cmd.state.value, body, cmd.id))
+
+    def get(self, command_id: str) -> Command:
+        r = self.db.one("SELECT body FROM helm_commands WHERE id = ?", (command_id,))
+        if r is None:
+            raise LookupError(f"no command {command_id!r}")
+        return Command.model_validate(loads(r["body"]))
+
+    def commands(self, state: CommandState | None = None, target: str | None = None, limit: int = 100) -> list[Command]:
+        sql, args = "SELECT body FROM helm_commands WHERE 1=1", []
+        if state:
+            sql += " AND state = ?"
+            args.append(state.value)
+        if target:
+            sql += " AND target = ?"
+            args.append(target)
+        rows = self.db.query(sql + " ORDER BY created DESC LIMIT ?", [*args, limit])
+        return [Command.model_validate(loads(r["body"])) for r in rows]
+
+    def roles_of(self, person: str) -> list[str]:
+        return self.cfg.roles.get(person, [])
+
+    # -- the path of a command -------------------------------------------------------------------------------
+    def _route(self, cmd: Command) -> str | None:
+        return next((r.adapter for r in self.cfg.routes if r.match.fits(cmd)), None)
+
+    async def _evaluate(self, cmd: Command, at: datetime) -> tuple[Policy | None, list[str]]:
+        reasons: list[str] = []
+        if cmd.adapter is None:
+            reasons.append(f"no adapter handles {cmd.action} on {cmd.target}")
+        policy = self.policies.find(cmd)
+        if policy is None:
+            reasons.append("no policy allows this command")
+            return None, reasons
+        reasons += await self.policies.checks(policy, cmd, at)
+        if policy.max_per_hour is not None:
+            since = iso(at - timedelta(hours=1))
+            row = self.db.one("SELECT COUNT(*) AS n FROM helm_commands WHERE target = ? AND action = ? "
+                              "AND state IN ('running', 'succeeded', 'failed') AND created >= ?",
+                              (cmd.target, cmd.action, since))
+            if row and int(row["n"]) >= policy.max_per_hour:
+                reasons.append(f"more than {policy.max_per_hour} per hour on {cmd.target}")
+        return policy, reasons
+
+    def _event(self, cmd: Command, event: str, actor: str, **detail: Any) -> None:
+        self.audit.append(cmd.id, actor, event, detail)
+        self.outbox.record(f"command.{event}", cmd.id,
+                           {"command_id": cmd.id, "target": cmd.target, "action": cmd.action, "state": cmd.state.value,
+                            **detail}, entities=[cmd.target], correlation=cmd.correlation, actor=actor)
+
+    def _new(self, target: str, action: str, params: dict[str, Any] | None, requested_by: str, reason: str,
+             case_id: str | None, correlation: str | None) -> Command:
+        t = now()
+        cmd = Command(id=f"cmd_{new_id()}", target=target, action=action, params=dict(params or {}),
+                      requested_by=requested_by, reason=reason, case_id=case_id, correlation=correlation,
+                      created=t, updated=t)
+        cmd.adapter = self._route(cmd)
+        return cmd
+
+    async def preview(self, target: str, action: str, params: dict[str, Any] | None = None, *,
+                      requested_by: str = "api") -> dict[str, Any]:
+        """A dry run: what policy applies, what would stop it, and what the adapter would send. Nothing changes."""
+        cmd = self._new(target, action, params, requested_by, "", None, None)
+        policy, reasons = await self._evaluate(cmd, now())
+        would: dict[str, Any] | None = None
+        if cmd.adapter:
+            try:
+                would = await self.adapters[cmd.adapter].dry_run(cmd)
+            except AdapterError as e:
+                reasons.append(str(e))
+        self.audit.append(cmd.id, requested_by, "previewed", {"target": target, "action": action,
+                                                              "params": cmd.params, "reasons": reasons})
+        return {"allowed": not reasons, "reasons": reasons, "policy": policy.name if policy else None,
+                "approvals_needed": policy.approvals if policy else None, "adapter": cmd.adapter, "would": would}
+
+    async def request(self, target: str, action: str, params: dict[str, Any] | None = None, *, requested_by: str,
+                      reason: str = "", case_id: str | None = None, correlation: str | None = None) -> Command:
+        """Ask for a command. It runs at once if its policy needs no approvals, else waits as ``pending``."""
+        cmd = self._new(target, action, params, requested_by, reason, case_id, correlation)
+        at = cmd.created
+        policy, reasons = await self._evaluate(cmd, at)
+        if cmd.adapter:
+            try:
+                await self.adapters[cmd.adapter].dry_run(cmd)
+            except AdapterError as e:
+                reasons.append(str(e))
+        if policy:
+            cmd.policy, cmd.approvals_needed, cmd.approvers = policy.name, policy.approvals, list(policy.approvers)
+            cmd.expires = at + parse_duration(policy.expires)
+        with self.db.transaction():
+            cmd.state = CommandState.BLOCKED if reasons else CommandState.PENDING
+            cmd.reasons = reasons
+            self._save(cmd, new=True)
+            self._event(cmd, "requested", requested_by, params=cmd.params, reason=reason, policy=cmd.policy)
+            if reasons:
+                self._event(cmd, "blocked", "helm", reasons=reasons)
+        if not reasons and cmd.approvals_needed == 0:
+            return await self._run(cmd, "helm")
+        return self.get(cmd.id)
+
+    def _pending(self, command_id: str) -> Command:
+        cmd = self.get(command_id)
+        if cmd.state is not CommandState.PENDING:
+            raise CommandError(f"command {command_id} is {cmd.state.value}")
+        return cmd
+
+    async def approve(self, command_id: str, by: str, note: str = "", roles: list[str] | None = None) -> Command:
+        """Add one approval. The requester can't approve their own command, and nobody can approve twice."""
+        with self.db.transaction():
+            cmd = self._pending(command_id)
+            if by == cmd.requested_by:
+                raise CommandError("the requester can't approve their own command")
+            if any(a.by == by for a in cmd.approvals):
+                raise CommandError(f"{by} already approved this command")
+            have = roles if roles is not None else self.roles_of(by)
+            if cmd.approvers and not set(have) & set(cmd.approvers):
+                raise CommandError(f"approving needs one of the roles {cmd.approvers}")
+            cmd.approvals.append(Approval(by=by, at=now(), note=note))
+            self._save(cmd)
+            self._event(cmd, "approved", by, note=note, approvals=len(cmd.approvals), needed=cmd.approvals_needed)
+        if len(cmd.approvals) >= cmd.approvals_needed:
+            return await self._run(cmd, by)
+        return cmd
+
+    async def reject(self, command_id: str, by: str, note: str = "") -> Command:
+        with self.db.transaction():
+            cmd = self._pending(command_id)
+            cmd.state, cmd.reasons = CommandState.REJECTED, [f"rejected by {by}" + (f": {note}" if note else "")]
+            self._save(cmd)
+            self._event(cmd, "rejected", by, note=note)
+        return cmd
+
+    async def cancel(self, command_id: str, by: str) -> Command:
+        with self.db.transaction():
+            cmd = self._pending(command_id)
+            if by != cmd.requested_by:
+                raise CommandError("only the requester can cancel a command")
+            cmd.state = CommandState.CANCELLED
+            self._save(cmd)
+            self._event(cmd, "cancelled", by)
+        return cmd
+
+    async def _run(self, cmd: Command, actor: str) -> Command:
+        """Check again (time has passed since the request), then hand the command to its adapter."""
+        at = now()
+        _, reasons = await self._evaluate(cmd, at)
+        if cmd.expires and at > cmd.expires:
+            reasons.append("its approval window closed")
+        with self.db.transaction():
+            if reasons:
+                cmd.state, cmd.reasons = CommandState.BLOCKED, reasons
+                self._save(cmd)
+                self._event(cmd, "blocked", "helm", reasons=reasons)
+                return cmd
+            cmd.state = CommandState.RUNNING
+            self._save(cmd)
+            self._event(cmd, "started", actor, adapter=cmd.adapter)
+        assert cmd.adapter is not None
+        try:
+            result = await self.adapters[cmd.adapter].execute(cmd)
+        except Exception as e:  # any adapter failure is recorded; Helm never retries a command on its own
+            with self.db.transaction():
+                cmd.state, cmd.reasons = CommandState.FAILED, [f"{type(e).__name__}: {e}"]
+                self._save(cmd)
+                self._event(cmd, "failed", "helm", error=cmd.reasons[0])
+            return cmd
+        with self.db.transaction():
+            cmd.state, cmd.result = CommandState.SUCCEEDED, result
+            self._save(cmd)
+            self._event(cmd, "succeeded", "helm", result=result)
+        return cmd
+
+    def expire(self, at: datetime | None = None) -> list[str]:
+        """Expire every pending command past its approval window."""
+        at = at or now()
+        out: list[str] = []
+        with self.db.transaction():
+            for r in self.db.query("SELECT id, expires FROM helm_commands WHERE state = 'pending' AND expires < ?",
+                                   (iso(at),)):
+                cmd = self.get(r["id"])
+                cmd.state = CommandState.EXPIRED
+                self._save(cmd)
+                self._event(cmd, "expired", "helm", expired_at=iso(parse_time(r["expires"])))
+                out.append(cmd.id)
+        return out

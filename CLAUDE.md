@@ -1,0 +1,28 @@
+# Helm
+
+## Guiding principle
+
+Helm owns changing the world safely: approvals, interlocks, limits and a record of every command. It owns nothing
+about deciding to change it.
+
+Before adding a capability, place it with the test in `docs/how-it-works/scope.md`. Commands, policies, approvals,
+limits, interlocks, dry runs, adapters to equipment and the audit log are in scope. Deciding that something should
+change (Sigint, Dispatch, Seer, a person), assigning the work (Dispatch), moving messages (Relay) and what a thing is
+(Lattice) are not. Helm stays domain-free: policies, routes, adapters and entity mappings are configuration, never
+code.
+
+## Conventions
+
+- Safety first: refuse by default. A command with no matching policy is blocked. Limits and interlocks are checked
+  at request time and again right before an adapter runs. Helm never retries a command on its own.
+- Only adapters touch equipment. An adapter must implement `dry_run` without side effects.
+- Agents may preview and request, never approve. The requester can't approve their own command.
+- The audit log is insert-only and hash-chained; nothing updates or deletes its rows. Every event also goes through
+  the outbox to Relay as `control.<site>.command.*`.
+- Talk to other pieces over HTTP and Relay only; import nothing from them except `relay`. Lattice ids are targets.
+- Adapters and interlocks are plug-ins under the `helm.adapters` and `helm.interlocks` entry-point groups.
+- Python 3.11+, fully typed (`mypy` strict), `ruff` clean, American English in code, docs and UI text.
+- Docs are MkDocs Material (`mkdocs build --strict` must pass), in the shared areed145 style. The console
+  (`src/helm/static/console.html`) follows the same tokens.
+- Tests: `pytest -q`. They run without NATS; `tests/test_relay.py` needs `nats-server` on the PATH (or
+  `NATS_SERVER=/path/to/nats-server`) and skips without it.

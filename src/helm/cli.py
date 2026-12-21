@@ -1,0 +1,98 @@
+"""``helm``: run the service or its MCP server, preview a command, verify the audit log, or try a demo."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import sys
+
+from . import __version__
+from .config import Config, load_config
+
+
+def _serve(cfg: Config, a: argparse.Namespace) -> None:
+    import uvicorn
+
+    from .app import create_app
+
+    uvicorn.run(create_app(cfg), host=a.host or cfg.http.host, port=a.port or cfg.http.port, log_level="info")
+
+
+def _mcp(cfg: Config, a: argparse.Namespace) -> None:
+    from .app import build_service
+    from .mcp_server import build_server
+
+    mcp = build_server(build_service(cfg))
+    if a.transport == "http":
+        mcp.run(transport="http", host="127.0.0.1", port=a.port or cfg.http.port + 1)
+    else:
+        mcp.run()
+
+
+def _preview(cfg: Config, a: argparse.Namespace) -> None:
+    from .app import build_service
+
+    params = json.loads(a.params) if a.params else {}
+    print(json.dumps(asyncio.run(build_service(cfg).preview(a.target, a.action, params, requested_by="cli")), indent=2))
+
+
+def _verify(cfg: Config, a: argparse.Namespace) -> None:
+    from .app import build_service
+
+    r = build_service(cfg).audit.verify()
+    print(json.dumps(r, indent=2))
+    sys.exit(0 if r["ok"] else 1)
+
+
+def _demo(cfg: Config, a: argparse.Namespace) -> None:
+    """A light that runs at once, a lock that waits for approval, and a thermostat setting over its limit."""
+    from .bus import MemoryBus
+    from .db import Database
+    from .service import HelmService
+
+    demo = Config.model_validate({
+        "site": "local", "roles": {"adam": ["owners"]},
+        "adapters": {"house": {"type": "log"}}, "routes": [{"adapter": "house"}],
+        "policies": [{"name": "locks", "match": {"action": "lock.*"}, "approvals": 1, "approvers": ["owners"]},
+                     {"name": "thermostat", "match": {"action": "climate.*"}, "limits": {"temperature": {"min": 15, "max": 26}}},
+                     {"name": "lights", "match": {"action": "light.*"}}]})
+
+    async def go() -> None:
+        svc = HelmService(demo, Database("memory"), MemoryBus("helm", "local"))
+        for target, action, params, who in [("ent_PORCH", "light.turn_on", {}, "seer"),
+                                            ("ent_FRONTDOOR", "lock.unlock", {}, "seer"),
+                                            ("ent_THERMOSTAT", "climate.set_temperature", {"temperature": 30}, "seer")]:
+            c = await svc.request(target, action, params, requested_by=who, reason="demo")
+            print(f"{action:<26} {c.state.value:<10} {'; '.join(c.reasons)}")
+            if c.state.value == "pending":
+                c = await svc.approve(c.id, "adam")
+                print(f"{'  approved by adam':<26} {c.state.value}")
+        print(f"audit: {svc.audit.verify()}")
+
+    asyncio.run(go())
+
+
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(prog="helm", description="Helm: change the world safely, and keep a record.")
+    p.add_argument("--version", action="version", version=f"helm {__version__}")
+    p.add_argument("-c", "--config", help="YAML config (default $HELM_CONFIG)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("serve", help="run the API and the console")
+    s.add_argument("--host")
+    s.add_argument("--port", type=int)
+    m = sub.add_parser("mcp", help="run the MCP server")
+    m.add_argument("--transport", choices=["stdio", "http"], default="stdio")
+    m.add_argument("--port", type=int)
+    pv = sub.add_parser("preview", help="dry-run a command against the policies and adapters")
+    pv.add_argument("target")
+    pv.add_argument("action")
+    pv.add_argument("params", nargs="?", help="JSON object")
+    sub.add_parser("verify", help="check the audit log's hash chain")
+    sub.add_parser("demo", help="three commands through policies, approval and limits, in memory")
+    a = p.parse_args(argv)
+    try:
+        cfg = load_config(a.config)
+    except Exception as e:
+        sys.exit(f"helm: {e}")
+    {"serve": _serve, "mcp": _mcp, "preview": _preview, "verify": _verify, "demo": _demo}[a.cmd](cfg, a)
