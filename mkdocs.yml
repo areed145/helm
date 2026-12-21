@@ -76,6 +76,8 @@ nav:
       - Policies: how-it-works/policies.md
       - Adapters: how-it-works/adapters.md
       - The audit log: how-it-works/audit.md
+  - Operations:
+      - Running at the lake house: operations/lake.md
   - Reference:
       - reference/index.md
       - HTTP API: reference/api.md

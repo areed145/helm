@@ -44,6 +44,7 @@ The example config uses the `log` adapter, so nothing in the house changes until
 
 - [Overview](docs/index.md) · [Getting started](docs/getting-started/index.md) · [Configuration](docs/getting-started/configuration.md)
 - [Principle and scope](docs/how-it-works/scope.md) · [Commands](docs/how-it-works/commands.md) · [Policies](docs/how-it-works/policies.md) · [Adapters](docs/how-it-works/adapters.md) · [The audit log](docs/how-it-works/audit.md)
+- [Running at the lake house](docs/operations/lake.md)
 - [HTTP API](docs/reference/api.md) · [MCP server](docs/reference/mcp.md) · [Events on Relay](docs/reference/events.md)
 - [Project status and next steps](docs/project/index.md)
 

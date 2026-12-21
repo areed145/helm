@@ -9,6 +9,7 @@ from pydantic import Field
 
 from .policy import Match, Policy
 from .settings import Model, NodeConfig, load
+from .state import StateConfig
 
 
 class Route(Model):
@@ -23,6 +24,8 @@ class Config(NodeConfig):
     # person -> roles, until the shared sign-in supplies them
     roles: dict[str, list[str]] = Field(default_factory=dict)
     sweep: str = "30s"
+    # Relay subjects whose state events feed the "state" interlock
+    state: StateConfig = Field(default_factory=StateConfig)
 
 
 def load_config(path: str | Path | None = None, **overrides: Any) -> Config:

@@ -1,7 +1,7 @@
 # Configuration
 
 One YAML file per node (`-c` or `$HELM_CONFIG`), then `HELM_*` environment variables. `examples/helm.local.yaml` is a
-complete example.
+complete example on a laptop; `examples/helm.lake.yaml` is the lake house.
 
 ```yaml
 site: lake
@@ -11,6 +11,9 @@ http: {port: 8102, token: "..."}
 
 roles: {adam: [owners], bea: [owners]}  # until the shared sign-in supplies roles
 sweep: 30s                               # how often unapproved commands are expired
+state:                                   # state events for the state interlock, read durably from Relay
+  subjects: ["ha.lake.state.changed"]
+  deliver: all                           # first start reads every event Relay still holds; "new" starts empty
 
 adapters:                                # name -> adapter; see Adapters
   lake-ha: {type: homeassistant, url: "http://homeassistant.local:8123", token: "${LAKE_HA_TOKEN}", entities: {...}}

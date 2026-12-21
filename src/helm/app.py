@@ -114,6 +114,16 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
     async def cancel(command_id: str, body: DecisionIn) -> dict[str, Any]:
         return await call(lambda: svc.cancel(command_id, body.by))
 
+    @app.get("/api/states", dependencies=g)
+    async def states(entity: str | None = None) -> list[dict[str, Any]]:
+        """The newest state Relay reported for each entity, as the state interlock sees it."""
+        if entity:
+            s = svc.states.get(entity)
+            if s is None:
+                raise HTTPException(404, f"no state reported for {entity}")
+            return [s.model_dump(mode="json")]
+        return [s.model_dump(mode="json") for s in svc.states.all()]
+
     @app.get("/audit", dependencies=g)
     async def audit(command: str | None = None, limit: int = Query(200, ge=1, le=5000)) -> list[dict[str, Any]]:
         return svc.audit.entries(command, limit)

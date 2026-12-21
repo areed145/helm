@@ -29,3 +29,24 @@ async def test_command_events_over_relay(tmp_path: Path) -> None:
             assert envs[0].entities == ["ent_PORCH"] and envs[0].correlation == "case_1"
         finally:
             await svc.stop()
+
+
+async def test_state_from_relay(tmp_path: Path) -> None:
+    """A Home Assistant state event published at the lake reaches the state interlock through a durable consumer."""
+    cfg = config(policies=[{"name": "lock", "match": {"action": "lock.lock"},
+                            "interlocks": [{"type": "state", "entity": "binary_sensor.front_door", "is": "off"}]}],
+                 state={"subjects": ["ha.lake.state.changed"]})
+    with nats_server(tmp_path) as url:
+        await apply_streams(url, ["control", "ha"], site="lake")
+        svc = HelmService(cfg, Database("memory"), RelayBus("helm", "lake", [url]))
+        await svc.connect()
+        try:
+            async with Relay("home-assistant", "lake", servers=[url]) as ha:
+                await ha.publish("ha.state.changed", {"entity_id": "binary_sensor.front_door", "old_state": None,
+                                                      "new_state": {"state": "off", "attributes": {}}},
+                                 entities=["lt-frontdoor"])
+            await eventually(lambda: svc.states.get("lt-frontdoor") is not None)
+            c = await svc.request("lt-frontlock", "lock.lock", requested_by="seer")
+            assert c.state.value == "succeeded", c.reasons
+        finally:
+            await svc.stop()

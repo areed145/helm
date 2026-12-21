@@ -1,0 +1,52 @@
+# Helm at the lake house: four lights through Home Assistant, and the front door lock.
+#   Locking runs at once, but only while the door is shut (Relay reports binary_sensor.front_door).
+#   Unlocking waits for an owner's approval; whoever asked can't approve it.
+# Secrets come from the environment (deploy/helm.env): LAKE_HA_TOKEN, HELM_TOKEN, HELM_NATS_PASSWORD.
+# Running it: docs/operations/lake.md.
+site: lake
+store: "sqlite:////var/lib/helm/helm.db"
+nats: {servers: ["nats://127.0.0.1:4222"], user: lake}   # the hub's "lake" user; password from HELM_NATS_PASSWORD
+relay: {enabled: true, kinds: [/etc/helm/kinds]}
+http: {port: 8102}
+
+roles:
+  adam: [owners]
+
+# The Relay leaf at the lake runs the Home Assistant bridge; Helm reads its state events for the interlocks.
+state:
+  subjects: ["ha.lake.state.changed"]
+
+adapters:
+  lake-ha:
+    type: homeassistant
+    url: "http://homeassistant.local:8123"
+    token: "${LAKE_HA_TOKEN}"
+    # Step 1, by hand. The keys are the ids Lattice gave these things (`lattice lookup ha_entity=light.office`);
+    # replace these placeholders with them.
+    entities:
+      lt-lakeofficelight: light.office
+      lt-lakelivinglights: light.living_room_lights
+      lt-lakekitchenlight: light.kitchen
+      lt-lakebedroomlight: light.bedroom
+      lt-lakefrontlock: lock.front_door
+    # Step 2, from Lattice: once the lake's Home Assistant records carry an ha_entity identifier, swap the map for
+    # entities: {lattice: "http://lattice:8095", namespace: home, scheme: ha_entity, token_env: LATTICE_TOKEN}
+
+routes:
+  - {match: {action: "light.*"}, adapter: lake-ha}
+  - {match: {action: "lock.*"}, adapter: lake-ha}
+
+policies:
+  - name: unlock
+    match: {action: "lock.unlock"}
+    approvals: 1
+    approvers: [owners]
+    expires: 15m
+  - name: lock
+    match: {action: "lock.lock"}
+    interlocks:
+      - {type: state, entity: binary_sensor.front_door, is: "off", why: "the front door is open, or its state is unknown"}
+  - name: lights
+    match: {action: "light.*"}
+    limits: {brightness_pct: {min: 0, max: 100}}
+    max_per_hour: 60

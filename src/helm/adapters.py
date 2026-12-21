@@ -6,7 +6,7 @@ as OPC UA writes through a DMZ broker, are planned plug-ins.
 
     adapters:
       lake-ha: {type: homeassistant, url: "http://homeassistant.local:8123", token: "${LAKE_HA_TOKEN}",
-                entities: {ent_01JPORCH: light.porch, ent_01JFRONTLOCK: lock.front_door}}
+                entities: {lattice: "http://lattice:8095", namespace: home, scheme: ha_entity}}
     routes:
       - {match: {action: "light.*"}, adapter: lake-ha}
 """
@@ -18,6 +18,7 @@ from typing import Any, Protocol
 
 import httpx
 
+from .entities import EntityError, EntityMap, entity_map
 from .models import Command
 from .plugins import load
 
@@ -60,32 +61,39 @@ class LogAdapter:
 class HomeAssistantAdapter:
     """Calls ``POST /api/services/<domain>/<service>`` on Home Assistant. ``action`` is ``<domain>.<service>``.
 
-    ``entities`` maps Lattice ids to Home Assistant entity ids; a target that isn't mapped is refused.
+    ``entities`` says which Home Assistant entity a Lattice id is: a fixed map, or a Lattice lookup (see
+    ``helm.entities``). A target with no single entity is refused, and so is a service in another domain than the
+    entity's own (``lock.unlock`` on a ``light.*`` entity), so a wrong mapping can't send a command to the wrong kind
+    of equipment.
     """
 
-    def __init__(self, name: str, url: str, token: str, entities: dict[str, str], timeout: float = 10.0,
-                 transport: httpx.AsyncBaseTransport | None = None) -> None:
+    def __init__(self, name: str, url: str, token: str, entities: dict[str, Any] | EntityMap | None = None,
+                 timeout: float = 10.0, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self.name = name
         self.url = url.rstrip("/")
         self.token = _env(token)
-        self.entities = entities
+        self.entities = entity_map(entities)
         self.timeout = timeout
         self.transport = transport
 
-    def _request(self, cmd: Command) -> tuple[str, dict[str, Any]]:
-        if cmd.target not in self.entities:
-            raise AdapterError(f"{cmd.target} has no Home Assistant entity in adapter {self.name!r}")
+    async def _request(self, cmd: Command) -> tuple[str, dict[str, Any]]:
         domain, _, service = cmd.action.partition(".")
         if not domain or not service:
             raise AdapterError(f"action {cmd.action!r} must be <domain>.<service>")
-        return f"/api/services/{domain}/{service}", {"entity_id": self.entities[cmd.target], **cmd.params}
+        try:
+            entity_id = await self.entities(cmd.target)
+        except EntityError as e:
+            raise AdapterError(f"{e} (adapter {self.name!r})") from e
+        if entity_id.split(".", 1)[0] != domain and domain != "homeassistant":
+            raise AdapterError(f"{cmd.target} is {entity_id}, which {cmd.action} can't act on")
+        return f"/api/services/{domain}/{service}", {"entity_id": entity_id, **cmd.params}
 
     async def dry_run(self, cmd: Command) -> dict[str, Any]:
-        path, body = self._request(cmd)
+        path, body = await self._request(cmd)
         return {"would": f"POST {self.url}{path}", "body": body}
 
     async def execute(self, cmd: Command) -> dict[str, Any]:
-        path, body = self._request(cmd)
+        path, body = await self._request(cmd)
         async with httpx.AsyncClient(base_url=self.url, timeout=self.timeout, transport=self.transport,
                                      headers={"Authorization": f"Bearer {self.token}"}) as http:
             r = await http.post(path, json=body)

@@ -44,6 +44,7 @@ homeassistant = "helm.adapters:HomeAssistantAdapter"
 [project.entry-points."helm.interlocks"]
 window = "helm.policy:Window"
 lockout = "helm.policy:Lockout"
+state = "helm.policy:State"
 
 [tool.hatch.metadata]
 allow-direct-references = true

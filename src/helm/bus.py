@@ -49,7 +49,7 @@ class Bus(Protocol):
     async def start(self) -> None: ...
     async def close(self) -> None: ...
     async def publish(self, kind: str, data: Any, *, entities: list[str], correlation: str | None) -> None: ...
-    async def consume(self, pattern: str, durable: str, handler: Handler) -> None: ...
+    async def consume(self, pattern: str, durable: str, handler: Handler, *, deliver: str = "new") -> None: ...
 
     @property
     def connected(self) -> bool: ...
@@ -84,7 +84,7 @@ class MemoryBus:
             if matches(pattern, str(env.subject)):
                 await handler(env)
 
-    async def consume(self, pattern: str, durable: str, handler: Handler) -> None:
+    async def consume(self, pattern: str, durable: str, handler: Handler, *, deliver: str = "new") -> None:
         self._consumers.append((pattern, handler))
 
 
@@ -110,8 +110,9 @@ class RelayBus:
     async def publish(self, kind: str, data: Any, *, entities: list[str], correlation: str | None) -> None:
         await self.relay.publish(kind, data, entities=entities, correlation=correlation)
 
-    async def consume(self, pattern: str, durable: str, handler: Handler) -> None:
-        await self.relay.consume(pattern, durable, handler)
+    async def consume(self, pattern: str, durable: str, handler: Handler, *, deliver: str = "new") -> None:
+        """``deliver`` (``new`` or ``all``) only matters the first time ``durable`` is created."""
+        await self.relay.consume(pattern, durable, handler, deliver=deliver)
 
 
 class Outbox:

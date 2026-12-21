@@ -23,6 +23,7 @@ from .db import Database, dumps, iso, loads, now, parse_time
 from .models import Approval, Command, CommandState
 from .policy import Policies, Policy
 from .settings import parse_duration
+from .state import StateStore
 
 log = logging.getLogger("helm.service")
 
@@ -52,7 +53,8 @@ class HelmService:
         db.script(DDL)
         self.audit = AuditLog(db)
         self.outbox = Outbox(db, bus, domain="control")
-        self.policies = Policies(cfg.policies)
+        self.states = StateStore(db)
+        self.policies = Policies(cfg.policies, states=self.states)
         self.adapters: dict[str, Adapter] = adapters if adapters is not None else {
             name: build_adapter(name, raw) for name, raw in cfg.adapters.items()}
         for r in cfg.routes:
@@ -68,6 +70,9 @@ class HelmService:
     async def connect(self) -> None:
         await self.bus.start()
         self.outbox.start()
+        for i, subject in enumerate(self.cfg.state.subjects):
+            await self.bus.consume(subject, f"{self.cfg.state.durable}-{i}", self.states.handle,
+                                   deliver=self.cfg.state.deliver)
 
     async def _sweeper(self) -> None:
         every = parse_duration(self.cfg.sweep).total_seconds()
@@ -88,7 +93,8 @@ class HelmService:
     def info(self) -> dict[str, Any]:
         return {"site": self.cfg.site, "relay": self.cfg.relay.enabled, "connected": self.bus.connected,
                 "unsent_events": self.outbox.unsent(), "policies": [p.name for p in self.policies.policies],
-                "adapters": sorted(self.adapters), "audit": self.audit.verify()}
+                "adapters": sorted(self.adapters), "audit": self.audit.verify(),
+                "state": {"subjects": self.cfg.state.subjects, "entities": self.states.count()}}
 
     # -- storage ---------------------------------------------------------------------------------------------
     def _save(self, cmd: Command, *, new: bool = False) -> None:

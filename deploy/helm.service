@@ -1,0 +1,25 @@
+# Helm as a systemd service, if not in Docker. Install into /opt/helm/venv:
+#   python3 -m venv /opt/helm/venv && /opt/helm/venv/bin/pip install "helm-control[all] @ git+https://github.com/areed145/helm"
+# /etc/helm/helm.yaml is examples/helm.lake.yaml with relay.kinds pointing at /etc/helm/kinds, and
+# /etc/helm/helm.env holds HELM_NATS_PASSWORD, HELM_TOKEN and LAKE_HA_TOKEN (root:helm, mode 640).
+[Unit]
+Description=Helm approval-gated commands (API and console on :8102)
+After=network-online.target nats.service
+Wants=network-online.target
+
+[Service]
+User=helm
+Group=helm
+EnvironmentFile=-/etc/helm/helm.env
+Environment=HELM_CONFIG=/etc/helm/helm.yaml PYTHONUNBUFFERED=1
+ExecStart=/opt/helm/venv/bin/helm serve
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/helm
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

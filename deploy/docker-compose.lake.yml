@@ -1,0 +1,19 @@
+# Helm at the lake house, beside the Relay hub (Relay's deploy/docker-compose.hub.yml) on the lake NUC.
+#   cp helm.env.example helm.env   # fill in
+#   docker compose -f docker-compose.lake.yml --env-file helm.env up -d
+# Host networking, so Helm reaches the hub's NATS on 127.0.0.1:4222 and Home Assistant by its LAN name.
+services:
+  helm:
+    build: ..
+    command: ["helm", "serve"]
+    network_mode: host
+    env_file: helm.env
+    environment:
+      HELM_CONFIG: /etc/helm/helm.yaml
+    volumes:
+      - ../examples/helm.lake.yaml:/etc/helm/helm.yaml:ro
+      - ../examples/kinds:/etc/helm/kinds:ro
+      - helm-data:/var/lib/helm
+    restart: unless-stopped
+volumes:
+  helm-data:

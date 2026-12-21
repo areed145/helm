@@ -9,7 +9,7 @@ adapters:
     type: homeassistant
     url: "http://homeassistant.local:8123"
     token: "${LAKE_HA_TOKEN}"
-    entities: {ent_01JPORCH: light.porch, ent_01JFRONTDOOR: lock.front_door}
+    entities: {lt-porchlight: light.porch, lt-frontlock: lock.front_door}
   dry: {type: log}
 routes:
   - {match: {action: "light.*"}, adapter: lake-ha}
@@ -20,7 +20,24 @@ routes:
 | Type | Does |
 |---|---|
 | `log` | Records the call and changes nothing |
-| `homeassistant` | `POST /api/services/<domain>/<service>` with the mapped `entity_id` and the params. `action` is `<domain>.<service>`. A target with no mapping is refused. |
+| `homeassistant` | `POST /api/services/<domain>/<service>` with the mapped `entity_id` and the params. `action` is `<domain>.<service>`. A target with no mapping is refused, and so is a service from another domain than the entity's own (`lock.unlock` on a `light.*`); `homeassistant.*` services work on any entity. |
+
+## Entity mapping
+
+Commands target Lattice ids; an adapter needs the equipment's own name. `entities` says how to get there, either by
+hand or by asking Lattice:
+
+```yaml
+entities: {lt-porchlight: light.porch, lt-frontlock: lock.front_door}
+entities: {lattice: "http://lattice:8095", namespace: home, scheme: ha_entity, token_env: LATTICE_TOKEN, ttl: 600}
+```
+
+With Lattice, Helm reads `GET /api/ns/<namespace>/entities/<id>` and takes the `<scheme>` identifier from the
+entity's records (or, with `source: <name>` in place of `scheme`, the keys of its records from that source). It's the
+other direction of the lookup Relay's bridges make. Exactly one name must come back: an id Lattice doesn't know, or
+one whose records name two different entities, is refused rather than guessed, at preview and request time, so it
+never reaches an approver. Answers are cached for `ttl` seconds; when Lattice is down, an earlier answer is used, and
+with none the command is refused.
 
 ## Writing one
 

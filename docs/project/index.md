@@ -10,12 +10,14 @@ HVAC through Home Assistant), then approval-gated write-back at work. This page 
 |---|---|
 | Commands, states, approvals with roles, reject, cancel, expiry | Built, tested |
 | Policies: first match, refuse by default, limits, `window` and `lockout` interlocks, rate limits | Built, tested |
+| `state` interlock, fed by Relay state events through a durable consumer | Built, tested (including over a real NATS) |
+| Entity mapping: by hand, or from Lattice (`GET /entities/<id>`, one name or refuse) | Built, tested against a fake Lattice |
 | Dry runs (preview) | Built, tested |
 | Adapters: `log`, `homeassistant` | Built; Home Assistant tested against a fake server |
 | Hash-chained audit log and `verify` | Built, tested |
 | Outbox to Relay as `control.<site>.command.*` | Built, tested over a real NATS |
 | HTTP API, MCP server (no approve tool), CLI, console | Built; console is a read-only first cut |
-| Running at the houses | Not started |
+| Lake house config and deploy kit (`examples/helm.lake.yaml`, `deploy/`) | Ready; not yet started on the NUC |
 
 ## Decisions already made
 
@@ -27,16 +29,13 @@ HVAC through Home Assistant), then approval-gated write-back at work. This page 
 
 ## Next steps
 
-1. **Home first:** a `homeassistant` adapter for the lake house with a few lights, then a lock behind an approval.
-   Map entities by hand in config for now.
-2. **Entity mapping from Lattice:** look up the Home Assistant entity for a Lattice id instead of a fixed map, the
-   way Relay's bridges resolve ids.
-3. **A state interlock** that reads current equipment state from Relay (the door is open, the pump is running).
-4. **Requests over Relay:** serve `control.command.request` with Relay's request/reply, so a Dispatch step can ask
+1. **Run it at the lake house:** follow [Running at the lake house](../operations/lake.md). Put the real Lattice ids in
+   `examples/helm.lake.yaml`, then switch to the Lattice map once the lake's records carry `ha_entity`.
+2. **Requests over Relay:** serve `control.command.request` with Relay's request/reply, so a Dispatch step can ask
    without HTTP.
-5. **Approvals in Conn and from Dispatch:** an approval as a Dispatch task for the right role, and buttons in Conn.
-6. **Sign-in:** roles from Authentik at home and Microsoft at work instead of `roles:` in config.
-7. **Work adapters:** OPC UA write through a DMZ broker, with the plant's own approval on top.
+3. **Approvals in Conn and from Dispatch:** an approval as a Dispatch task for the right role, and buttons in Conn.
+4. **Sign-in:** roles from Authentik at home and Microsoft at work instead of `roles:` in config.
+5. **Work adapters:** OPC UA write through a DMZ broker, with the plant's own approval on top.
 
 ## Open questions
 

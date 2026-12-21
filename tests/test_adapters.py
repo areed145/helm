@@ -28,7 +28,7 @@ async def test_home_assistant_call() -> None:
     assert out["status"] == 200
     assert seen[0].url.path == "/api/services/light/turn_on" and seen[0].headers["authorization"] == "Bearer tok"
     assert json.loads(seen[0].content) == {"entity_id": "light.porch", "brightness_pct": 40}
-    with pytest.raises(AdapterError, match="no Home Assistant entity"):
+    with pytest.raises(AdapterError, match="not in the adapter's entities map"):
         await ha.dry_run(cmd("ent_OTHER", "light.turn_on"))
     with pytest.raises(AdapterError, match="domain"):
         await ha.dry_run(cmd("ent_PORCH", "turn_on"))

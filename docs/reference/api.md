@@ -15,7 +15,8 @@
 | `GET /audit?command=&limit=` | Audit rows |
 | `GET /audit/verify` | Check the hash chain |
 | `GET /api/policies` | The policies, in order |
-| `GET /api/info` | Site, Relay connection, adapters, policies, audit check |
+| `GET /api/states?entity=` | The newest state Relay reported per entity, as the state interlock sees it |
+| `GET /api/info` | Site, Relay connection, adapters, policies, audit check, state subjects and entity count |
 
 Errors: `404` for an unknown command, `409` for a decision that can't be made (approving your own command, approving
 twice, a command that is no longer pending), `422` for a malformed request.
