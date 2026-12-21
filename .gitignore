@@ -12,3 +12,5 @@ site/
 !deploy/*.env.example
 helm.db
 helm.db-*
+.nats/
+.claude/settings.local.json

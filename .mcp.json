@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "helm": {
+      "type": "stdio",
+      "command": "${CLAUDE_PROJECT_DIR:-.}/.venv/bin/helm",
+      "args": [
+        "mcp"
+      ]
+    }
+  }
+}
