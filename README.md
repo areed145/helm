@@ -29,6 +29,28 @@ home; valves and setpoints at work) goes through Helm, never through an ordinary
 
 See [Principle and scope](docs/how-it-works/scope.md).
 
+## Part of Ops OS
+
+Helm is one of the seven pieces of **Ops OS**, a small operating system of services where each piece owns one
+question:
+
+| Piece | Owns |
+|---|---|
+| [Lattice](https://areed145.github.io/lattice/) | What things exist, which records are the same thing, and how they connect |
+| [Relay](https://areed145.github.io/relay/) | Getting a message from whoever said it to whoever cares, reliably |
+| [Sigint](https://areed145.github.io/sigint/) | What's normal, what changed, why, and what comes next |
+| [Dispatch](https://areed145.github.io/dispatch/) | Who does what about it, and by when |
+| **Helm** (this one) | Changing the world safely, with approvals, interlocks, limits and a record of every command |
+| [Seer](https://areed145.github.io/seer/) | Reasoning over the other pieces, and memory of lessons |
+| [Conn](https://areed145.github.io/conn/) | One screen over all of it |
+
+The pieces talk over HTTP, MCP and Relay, never by importing each other's code. Lattice ids are the only keys they
+share.
+
+Commands reach Helm as requests from a person, a Dispatch step or Seer, aimed at Lattice entities, and every change
+goes out on Relay as `control.<site>.command.*`. Agents may preview and request but never approve. Conn shows commands
+waiting for approval and forwards a person's approve or reject.
+
 ## Quick start
 
 ```bash
