@@ -11,6 +11,23 @@ change (Sigint, Dispatch, Seer, a person), assigning the work (Dispatch), moving
 (Lattice) are not. Helm stays domain-free: policies, routes, adapters and entity mappings are configuration, never
 code.
 
+## Ops OS
+
+Helm is one of the seven pieces of Ops OS: Lattice (identity), Relay (messages), Sigint (behavior), Dispatch (work),
+Helm (control), Seer (reasoning and lessons) and Conn (one screen). The pieces talk over HTTP, MCP and Relay, never by
+importing each other's code. Lattice ids are the only keys they share.
+
+The architecture, with the subjects each piece publishes and what is built or planned, is
+https://areed145.github.io/relay/ops-os/ (source: `docs/ops-os.md` in the relay repo).
+Keep it current when a link between pieces changes.
+
+Commands reach Helm as requests from a person, a Dispatch step or Seer, aimed at Lattice entities, and every change
+goes out on Relay as `control.<site>.command.*`. Agents may preview and request but never approve. Conn shows commands
+waiting for approval and forwards a person's approve or reject.
+
+Keep the "Part of Ops OS" section in `README.md` and `docs/index.md` the same in all seven repos, apart from which row
+is this one.
+
 ## Conventions
 
 - Safety first: refuse by default. A command with no matching policy is blocked. Limits and interlocks are checked
