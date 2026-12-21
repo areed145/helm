@@ -26,6 +26,11 @@ releases) is https://areed145.github.io/relay/conventions/ (source: `docs/conven
 it in new code, fix a gap when you touch it, and change the page before changing a convention. Relay's
 `tools/check_conventions.py` reports what each repo is missing.
 
+Every domain word, with the piece that owns it, its class or schema name, its subjects and the words not to use, is
+in the glossary at https://areed145.github.io/relay/ops-os/glossary/ (source: `docs/ops-os/glossary.md` in the
+relay repo). Name classes, fields, subjects and screens from it, and add a row in the same pull request when you need
+a new word.
+
 Commands reach Helm as requests from a person, a Dispatch step or Seer, aimed at Lattice entities, and every change
 goes out on Relay as `control.<site>.command.*`. Agents may preview and request but never approve. Conn shows commands
 waiting for approval and forwards a person's approve or reject.
