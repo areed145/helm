@@ -21,6 +21,10 @@ The architecture, with the subjects each piece publishes and what is built or pl
 https://areed145.github.io/relay/ops-os/ (source: `docs/ops-os.md` in the relay repo).
 Keep it current when a link between pieces changes.
 
+How every piece is built (stack, UI, APIs, messages and operations) is https://areed145.github.io/relay/conventions/
+(source: `docs/conventions.md` in the relay repo). Follow it, list any difference in its "Where pieces differ today"
+table, and change the page before changing a convention.
+
 Commands reach Helm as requests from a person, a Dispatch step or Seer, aimed at Lattice entities, and every change
 goes out on Relay as `control.<site>.command.*`. Agents may preview and request but never approve. Conn shows commands
 waiting for approval and forwards a person's approve or reject.
