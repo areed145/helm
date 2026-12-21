@@ -143,11 +143,11 @@ class HelmService:
                 reasons.append(f"more than {policy.max_per_hour} per hour on {cmd.target}")
         return policy, reasons
 
-    def _event(self, cmd: Command, event: str, actor: str, **detail: Any) -> None:
+    def _event(self, cmd: Command, event: str, actor: str, eid: str | None = None, **detail: Any) -> None:
         self.audit.append(cmd.id, actor, event, detail)
         self.outbox.record(f"command.{event}", cmd.id,
                            {"command_id": cmd.id, "target": cmd.target, "action": cmd.action, "state": cmd.state.value,
-                            **detail}, entities=[cmd.target], correlation=cmd.correlation, actor=actor)
+                            **detail}, entities=[cmd.target], correlation=cmd.correlation, actor=actor, eid=eid)
 
     def _new(self, target: str, action: str, params: dict[str, Any] | None, requested_by: str, reason: str,
              case_id: str | None, correlation: str | None) -> Command:
@@ -188,11 +188,16 @@ class HelmService:
         if policy:
             cmd.policy, cmd.approvals_needed, cmd.approvers = policy.name, policy.approvals, list(policy.approvers)
             cmd.expires = at + parse_duration(policy.expires)
+        # The correlation rule: a request caused by a case carries the case's correlation; one that nothing caused
+        # starts a chain from its own requested event, so approved, running and done all carry it.
+        first = str(new_id())
+        if cmd.correlation is None:
+            cmd.correlation = first
         with self.db.transaction():
             cmd.state = CommandState.BLOCKED if reasons else CommandState.PENDING
             cmd.reasons = reasons
             self._save(cmd, new=True)
-            self._event(cmd, "requested", requested_by, params=cmd.params, reason=reason, policy=cmd.policy)
+            self._event(cmd, "requested", requested_by, eid=first, params=cmd.params, reason=reason, policy=cmd.policy)
             if reasons:
                 self._event(cmd, "blocked", "helm", reasons=reasons)
         if not reasons and cmd.approvals_needed == 0:

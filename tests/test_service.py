@@ -95,3 +95,16 @@ async def test_audit_chain_and_events(svc: HelmService) -> None:
     await svc.outbox.flush()
     assert [e.kind for e in svc.bus.published] == [  # type: ignore[attr-defined]
         "control.command.requested", "control.command.started", "control.command.succeeded"]
+
+
+async def test_commands_follow_the_correlation_rule(svc: HelmService) -> None:
+    # caused by a case: every command event carries the case's correlation
+    c = await svc.request("ent_PORCH", "light.turn_on", requested_by="dispatch", case_id="case_1", correlation="corr_A")
+    # caused by nothing: the requested event starts the chain, and the rest carry its id
+    d = await svc.request("ent_PORCH", "light.turn_off", requested_by="adam")
+    await svc.outbox.flush()
+    pub = svc.bus.published  # type: ignore[attr-defined]
+    assert [e.correlation for e in pub[:3]] == ["corr_A"] * 3
+    first, *rest = pub[3:]
+    assert d.correlation == first.id and first.kind == "control.command.requested"
+    assert [e.correlation for e in rest] == [first.id] * 2 and c.correlation == "corr_A"

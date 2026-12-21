@@ -3,6 +3,11 @@
 Each audit step is also written to the outbox in the same transaction and published as
 `control.<site>.command.<event>`. Every event carries the target as its entity and the command's correlation id.
 
+Helm follows Relay's [correlation rule](https://areed145.github.io/relay/explanation/envelope/): a command requested
+from a case carries the `correlation` it was given (the case's), so the alert, the case and the command share one
+chain. A command nothing caused starts its own: its `requested` event's id is the correlation of every event after it.
+Each event's envelope id is fixed when it is written to the outbox, so a re-send after an outage is stored once.
+
 | Kind | When |
 |---|---|
 | `control.command.requested` | Someone asked |

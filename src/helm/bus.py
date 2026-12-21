@@ -48,7 +48,8 @@ class Bus(Protocol):
 
     async def start(self) -> None: ...
     async def close(self) -> None: ...
-    async def publish(self, kind: str, data: Any, *, entities: list[str], correlation: str | None) -> None: ...
+    async def publish(self, kind: str, data: Any, *, entities: list[str], correlation: str | None,
+                      eid: str | None = None) -> None: ...
     async def consume(self, pattern: str, durable: str, handler: Handler) -> None: ...
 
     @property
@@ -74,8 +75,12 @@ class MemoryBus:
     def connected(self) -> bool:
         return True
 
-    async def publish(self, kind: str, data: Any, *, entities: list[str], correlation: str | None) -> None:
-        await self.deliver(Envelope(source=self.source, kind=kind, data=data, entities=entities, correlation=correlation))
+    async def publish(self, kind: str, data: Any, *, entities: list[str], correlation: str | None,
+                      eid: str | None = None) -> None:
+        env = Envelope(source=self.source, kind=kind, data=data, entities=entities, correlation=correlation)
+        if eid:
+            env.id = eid
+        await self.deliver(env)
 
     async def deliver(self, env: Envelope) -> None:
         """Hand an envelope to every matching consumer, as if it had arrived from Relay."""
@@ -107,8 +112,12 @@ class RelayBus:
     def connected(self) -> bool:
         return bool(self.relay.connected)
 
-    async def publish(self, kind: str, data: Any, *, entities: list[str], correlation: str | None) -> None:
-        await self.relay.publish(kind, data, entities=entities, correlation=correlation)
+    async def publish(self, kind: str, data: Any, *, entities: list[str], correlation: str | None,
+                      eid: str | None = None) -> None:
+        env = self.relay.envelope(kind, data, entities=entities, correlation=correlation)
+        if eid:
+            env.id = eid  # the outbox row's id: a re-send after a failure is stored once, and a chain can start from it
+        await self.relay.publish_envelope(env)
 
     async def consume(self, pattern: str, durable: str, handler: Handler) -> None:
         await self.relay.consume(pattern, durable, handler)
@@ -126,11 +135,12 @@ class Outbox:
         self._task: asyncio.Task[None] | None = None
 
     def record(self, event: str, ref: str, data: dict[str, Any], *, entities: list[str] | None = None,
-               correlation: str | None = None, actor: str | None = None) -> str:
-        """Add one event in the caller's transaction. ``event`` is ``<kind>.<event>``, e.g. ``case.opened``."""
+               correlation: str | None = None, actor: str | None = None, eid: str | None = None) -> str:
+        """Add one event in the caller's transaction. ``event`` is ``<kind>.<event>``, e.g. ``case.opened``. ``eid``
+        fixes the envelope id, for an event whose id starts a correlation."""
         kind = f"{self.domain}.{event}"
         Kind.parse(kind)
-        eid = str(new_id())
+        eid = eid or str(new_id())
         self.db.execute(
             "INSERT INTO helm_events (id, kind, ref, entities, correlation, actor, data, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (eid, kind, ref, dumps(entities or []), correlation, actor, dumps(data), iso(now())),
@@ -154,7 +164,7 @@ class Outbox:
         for r in rows:
             try:
                 await self.bus.publish(r["kind"], loads(r["data"]), entities=loads(r["entities"]),
-                                       correlation=r["correlation"])
+                                       correlation=r["correlation"], eid=r["id"])
             except (ValidationFailed, SubjectError) as e:  # will never succeed: park it, keep the rest moving
                 log.error("outbox: %s refused by Relay: %s", r["kind"], e)
                 self.db.execute("UPDATE helm_events SET sent = ?, error = ? WHERE seq = ?", (iso(now()), str(e), r["seq"]))
