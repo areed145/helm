@@ -27,7 +27,7 @@ home; valves and setpoints at work) goes through Helm, never through an ordinary
 > **Helm owns changing the world safely: approvals, interlocks, limits and a record of every command.** **It owns
 > nothing about deciding to change it.**
 
-See [Principle and scope](docs/how-it-works/scope.md).
+See [Principle and scope](docs/explanation/scope.md).
 
 ## Part of Ops OS
 
@@ -66,10 +66,11 @@ The example config uses the `log` adapter, so nothing in the house changes until
 
 ## Docs
 
-- [Overview](docs/index.md) · [Getting started](docs/getting-started/index.md) · [Configuration](docs/getting-started/configuration.md)
-- [Principle and scope](docs/how-it-works/scope.md) · [Commands](docs/how-it-works/commands.md) · [Policies](docs/how-it-works/policies.md) · [Adapters](docs/how-it-works/adapters.md) · [The audit log](docs/how-it-works/audit.md)
-- [HTTP API](docs/reference/api.md) · [MCP server](docs/reference/mcp.md) · [Events on Relay](docs/reference/events.md)
-- [Project status and next steps](docs/project/index.md)
+- **Tutorials:** [Getting started](docs/tutorials/index.md)
+- **How-to guides:** [Connect Home Assistant](docs/how-to/home-assistant.md) · [Write an adapter](docs/how-to/write-an-adapter.md) · [Write an interlock](docs/how-to/write-an-interlock.md) · [Check the audit log](docs/how-to/check-the-audit-log.md)
+- **Reference:** [Configuration](docs/reference/configuration.md) · [HTTP API](docs/reference/api.md) · [MCP server](docs/reference/mcp.md) · [Events on Relay](docs/reference/events.md)
+- **Explanation:** [Principle and scope](docs/explanation/scope.md) · [Commands](docs/explanation/commands.md) · [Policies](docs/explanation/policies.md) · [Adapters](docs/explanation/adapters.md) · [The audit log](docs/explanation/audit.md)
+- **Project:** [Plan](docs/project/plan.md) · [Roadmap](docs/project/roadmap.md) · [Gaps](docs/project/gaps.md)
 
 The styled site is at [areed145.github.io/helm](https://areed145.github.io/helm/). Run `mkdocs serve` to preview it.
 

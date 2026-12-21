@@ -33,7 +33,7 @@ curl -X POST localhost:8102/commands/<id>/approve -H 'content-type: application/
 ## Point it at Home Assistant
 
 Add a `homeassistant` adapter with a long-lived token and the Lattice-to-Home Assistant entity map, and route actions
-to it. See [Adapters](../how-it-works/adapters.md). Start with lights, keep locks behind an approval.
+to it. See [Connect Home Assistant](../how-to/home-assistant.md). Start with lights, keep locks behind an approval.
 
 ## Join Relay
 

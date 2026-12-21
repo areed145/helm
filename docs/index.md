@@ -15,7 +15,7 @@
 **Helm owns changing the world safely: approvals, interlocks, limits and a record of every command.** **It owns
 nothing about deciding to change it.**
 
-[The guiding principle and what's in scope](how-it-works/scope.md)
+[The guiding principle and what's in scope](explanation/scope.md)
 
 </div>
 
@@ -33,7 +33,7 @@ policy says so, and that leaves a hash-chained **audit** record. Only **adapters
 
     A Lattice target, an action, parameters, who asked and why, and the case it came from.
 
-    [Commands](how-it-works/commands.md)
+    [Commands](explanation/commands.md)
 
 -   :material-shield-check-outline: **Refuse by default**
 
@@ -42,7 +42,7 @@ policy says so, and that leaves a hash-chained **audit** record. Only **adapters
     The first matching policy sets approvals, approver roles, limits, interlocks and a rate limit. No policy, no
     command.
 
-    [Policies](how-it-works/policies.md)
+    [Policies](explanation/policies.md)
 
 -   :material-account-check-outline: **Approvals by people**
 
@@ -50,7 +50,7 @@ policy says so, and that leaves a hash-chained **audit** record. Only **adapters
 
     Agents may preview and request. Approving takes a person with the right role, and never the requester.
 
-    [Commands](how-it-works/commands.md#approvals)
+    [Commands](explanation/commands.md#approvals)
 
 -   :material-test-tube: **Dry runs**
 
@@ -58,7 +58,7 @@ policy says so, and that leaves a hash-chained **audit** record. Only **adapters
 
     See which policy applies, what would stop the command, and exactly what would be sent, without sending it.
 
-    [Policies](how-it-works/policies.md#dry-runs)
+    [Policies](explanation/policies.md#dry-runs)
 
 -   :material-power-plug-outline: **Adapters as plug-ins**
 
@@ -66,7 +66,7 @@ policy says so, and that leaves a hash-chained **audit** record. Only **adapters
 
     Home Assistant ships with Helm. OPC UA through a DMZ is next. Only adapters touch equipment.
 
-    [Adapters](how-it-works/adapters.md)
+    [Adapters](explanation/adapters.md)
 
 -   :material-link-lock: **An audit log you can check**
 
@@ -74,7 +74,7 @@ policy says so, and that leaves a hash-chained **audit** record. Only **adapters
 
     Every step, chained by hash, and published on Relay as `control.<site>.command.*`.
 
-    [The audit log](how-it-works/audit.md)
+    [The audit log](explanation/audit.md)
 
 </div>
 
