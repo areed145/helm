@@ -28,6 +28,7 @@ class CommandIn(BaseModel):
     reason: str = ""
     case_id: str | None = None
     correlation: str | None = None
+    causation: str | None = None
 
 
 class PreviewIn(BaseModel):
@@ -89,7 +90,8 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
     @app.post("/commands", dependencies=g, status_code=201)
     async def request(body: CommandIn) -> dict[str, Any]:
         return await call(lambda: svc.request(body.target, body.action, body.params, requested_by=body.requested_by,
-                                              reason=body.reason, case_id=body.case_id, correlation=body.correlation))
+                                              reason=body.reason, case_id=body.case_id, correlation=body.correlation,
+                                              causation=body.causation))
 
     @app.get("/commands", dependencies=g)
     async def commands(state: CommandState | None = None, target: str | None = None,

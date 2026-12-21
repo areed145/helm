@@ -6,7 +6,7 @@
 | Route | Does |
 |---|---|
 | `POST /commands/preview` | Dry run: `target`, `action`, `params` |
-| `POST /commands` | Request: `target`, `action`, `params`, `requested_by`, `reason`, `case_id`, `correlation` |
+| `POST /commands` | Request: `target`, `action`, `params`, `requested_by`, `reason`, `case_id`, `correlation`, `causation` (the id of the message that caused the request) |
 | `GET /commands?state=&target=&limit=` | Commands, newest first |
 | `GET /commands/{id}` | One command with its audit rows |
 | `POST /commands/{id}/approve` | `{"by": ..., "note": ...}` |
