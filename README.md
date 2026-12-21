@@ -47,6 +47,8 @@ question:
 The pieces talk over HTTP, MCP and Relay, never by importing each other's code. Lattice ids are the only keys they
 share.
 
+How they work together, with one alert followed end to end: [Ops OS architecture](https://areed145.github.io/relay/ops-os/).
+
 Commands reach Helm as requests from a person, a Dispatch step or Seer, aimed at Lattice entities, and every change
 goes out on Relay as `control.<site>.command.*`. Agents may preview and request but never approve. Conn shows commands
 waiting for approval and forwards a person's approve or reject.
