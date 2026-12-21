@@ -143,11 +143,13 @@ class HelmService:
                 reasons.append(f"more than {policy.max_per_hour} per hour on {cmd.target}")
         return policy, reasons
 
-    def _event(self, cmd: Command, event: str, actor: str, **detail: Any) -> None:
+    def _event(self, cmd: Command, event: str, actor: str, eid: str | None = None, causation: str | None = None,
+               **detail: Any) -> str:
         self.audit.append(cmd.id, actor, event, detail)
-        self.outbox.record(f"command.{event}", cmd.id,
+        return self.outbox.record(f"command.{event}", cmd.id,
                            {"command_id": cmd.id, "target": cmd.target, "action": cmd.action, "state": cmd.state.value,
-                            **detail}, entities=[cmd.target], correlation=cmd.correlation, actor=actor)
+                            **detail}, entities=[cmd.target], correlation=cmd.correlation, actor=actor, eid=eid,
+                                  causation=causation)
 
     def _new(self, target: str, action: str, params: dict[str, Any] | None, requested_by: str, reason: str,
              case_id: str | None, correlation: str | None) -> Command:
@@ -175,8 +177,12 @@ class HelmService:
                 "approvals_needed": policy.approvals if policy else None, "adapter": cmd.adapter, "would": would}
 
     async def request(self, target: str, action: str, params: dict[str, Any] | None = None, *, requested_by: str,
-                      reason: str = "", case_id: str | None = None, correlation: str | None = None) -> Command:
-        """Ask for a command. It runs at once if its policy needs no approvals, else waits as ``pending``."""
+                      reason: str = "", case_id: str | None = None, correlation: str | None = None,
+                      causation: str | None = None) -> Command:
+        """Ask for a command. It runs at once if its policy needs no approvals, else waits as ``pending``.
+
+        ``causation`` is the id of the message that directly caused the request (say, the Dispatch event a step
+        acted on); a person's own request has none."""
         cmd = self._new(target, action, params, requested_by, reason, case_id, correlation)
         at = cmd.created
         policy, reasons = await self._evaluate(cmd, at)
@@ -188,15 +194,21 @@ class HelmService:
         if policy:
             cmd.policy, cmd.approvals_needed, cmd.approvers = policy.name, policy.approvals, list(policy.approvers)
             cmd.expires = at + parse_duration(policy.expires)
+        # The correlation rule: a request caused by a case carries the case's correlation; one that nothing caused
+        # starts a chain from its own requested event, so approved, running and done all carry it.
+        first = str(new_id())
+        if cmd.correlation is None:
+            cmd.correlation = first
         with self.db.transaction():
             cmd.state = CommandState.BLOCKED if reasons else CommandState.PENDING
             cmd.reasons = reasons
             self._save(cmd, new=True)
-            self._event(cmd, "requested", requested_by, params=cmd.params, reason=reason, policy=cmd.policy)
+            self._event(cmd, "requested", requested_by, eid=first, causation=causation, params=cmd.params, reason=reason,
+                        policy=cmd.policy)
             if reasons:
                 self._event(cmd, "blocked", "helm", reasons=reasons)
         if not reasons and cmd.approvals_needed == 0:
-            return await self._run(cmd, "helm")
+            return await self._run(cmd, "helm", first)
         return self.get(cmd.id)
 
     def _pending(self, command_id: str) -> Command:
@@ -218,9 +230,9 @@ class HelmService:
                 raise CommandError(f"approving needs one of the roles {cmd.approvers}")
             cmd.approvals.append(Approval(by=by, at=now(), note=note))
             self._save(cmd)
-            self._event(cmd, "approved", by, note=note, approvals=len(cmd.approvals), needed=cmd.approvals_needed)
+            approved = self._event(cmd, "approved", by, note=note, approvals=len(cmd.approvals), needed=cmd.approvals_needed)
         if len(cmd.approvals) >= cmd.approvals_needed:
-            return await self._run(cmd, by)
+            return await self._run(cmd, by, approved)
         return cmd
 
     async def reject(self, command_id: str, by: str, note: str = "") -> Command:
@@ -241,8 +253,9 @@ class HelmService:
             self._event(cmd, "cancelled", by)
         return cmd
 
-    async def _run(self, cmd: Command, actor: str) -> Command:
-        """Check again (time has passed since the request), then hand the command to its adapter."""
+    async def _run(self, cmd: Command, actor: str, cause: str) -> Command:
+        """Check again (time has passed since the request), then hand the command to its adapter. ``cause`` is the
+        event that let it run (its request, or the last approval); the outcome names the ``started`` event."""
         at = now()
         _, reasons = await self._evaluate(cmd, at)
         if cmd.expires and at > cmd.expires:
@@ -251,11 +264,11 @@ class HelmService:
             if reasons:
                 cmd.state, cmd.reasons = CommandState.BLOCKED, reasons
                 self._save(cmd)
-                self._event(cmd, "blocked", "helm", reasons=reasons)
+                self._event(cmd, "blocked", "helm", causation=cause, reasons=reasons)
                 return cmd
             cmd.state = CommandState.RUNNING
             self._save(cmd)
-            self._event(cmd, "started", actor, adapter=cmd.adapter)
+            started = self._event(cmd, "started", actor, causation=cause, adapter=cmd.adapter)
         assert cmd.adapter is not None
         try:
             result = await self.adapters[cmd.adapter].execute(cmd)
@@ -263,12 +276,12 @@ class HelmService:
             with self.db.transaction():
                 cmd.state, cmd.reasons = CommandState.FAILED, [f"{type(e).__name__}: {e}"]
                 self._save(cmd)
-                self._event(cmd, "failed", "helm", error=cmd.reasons[0])
+                self._event(cmd, "failed", "helm", causation=started, error=cmd.reasons[0])
             return cmd
         with self.db.transaction():
             cmd.state, cmd.result = CommandState.SUCCEEDED, result
             self._save(cmd)
-            self._event(cmd, "succeeded", "helm", result=result)
+            self._event(cmd, "succeeded", "helm", causation=started, result=result)
         return cmd
 
     def expire(self, at: datetime | None = None) -> list[str]:

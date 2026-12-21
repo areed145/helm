@@ -95,3 +95,41 @@ async def test_audit_chain_and_events(svc: HelmService) -> None:
     await svc.outbox.flush()
     assert [e.kind for e in svc.bus.published] == [  # type: ignore[attr-defined]
         "control.command.requested", "control.command.started", "control.command.succeeded"]
+
+
+async def test_command_events_name_their_cause(svc: HelmService) -> None:
+    def causes() -> list[tuple[str, str, str | None]]:
+        rows = svc.db.query("SELECT kind, id, causation FROM helm_events ORDER BY seq")
+        return [(r["kind"].split(".")[-1], r["id"], r["causation"]) for r in rows]
+
+    # requested by a Dispatch step that acted on event ev_1; runs at once (no approvals needed)
+    await svc.request("ent_PORCH", "light.turn_on", requested_by="dispatch", causation="ev_1")
+    (req, rid, rc), (st, sid, sc), (ok, _, oc) = causes()
+    assert (req, rc) == ("requested", "ev_1") and (st, sc) == ("started", rid) and (ok, oc) == ("succeeded", sid)
+
+    # a person's request needs two approvals: the request has no message cause, the run follows the last approval
+    c = await svc.request("ent_DOOR", "lock.unlock", requested_by="cal")
+    await svc.approve(c.id, "adam")
+    await svc.approve(c.id, "bea")
+    rows = causes()[3:]
+    assert [(k, x) for k, _, x in rows[:2]] == [("requested", None), ("approved", None)]
+    second, started = rows[2], rows[3]
+    assert second[0] == "approved" and started[0] == "started" and started[2] == second[1]
+
+    # a blocked request: blocked names requested, written in the same step
+    await svc.request("ent_VALVE", "valve.open", requested_by="adam")
+    blocked_req, blocked = causes()[-2:]
+    assert blocked[0] == "blocked" and blocked[2] == blocked_req[1]
+
+
+async def test_commands_follow_the_correlation_rule(svc: HelmService) -> None:
+    # caused by a case: every command event carries the case's correlation
+    c = await svc.request("ent_PORCH", "light.turn_on", requested_by="dispatch", case_id="case_1", correlation="corr_A")
+    # caused by nothing: the requested event starts the chain, and the rest carry its id
+    d = await svc.request("ent_PORCH", "light.turn_off", requested_by="adam")
+    await svc.outbox.flush()
+    pub = svc.bus.published  # type: ignore[attr-defined]
+    assert [e.correlation for e in pub[:3]] == ["corr_A"] * 3
+    first, *rest = pub[3:]
+    assert d.correlation == first.id and first.kind == "control.command.requested"
+    assert [e.correlation for e in rest] == [first.id] * 2 and c.correlation == "corr_A"
