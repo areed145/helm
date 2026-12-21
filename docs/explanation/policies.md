@@ -32,8 +32,8 @@ Conditions that must hold when a command is requested and again just before it r
 | `window` | Local time is between `start` and `end` (`HH:MM`; wraps past midnight) |
 | `lockout` | Never: refuses every matching command with its `reason`, for maintenance or an unattended site |
 
-An interlock type is a plug-in under `helm.interlocks`: a class with `async check(cmd, at) -> str | None`. Planned:
-an interlock that reads current equipment state from Relay (the door is open, the pump is running).
+An interlock type is a plug-in under `helm.interlocks`; see [Write an interlock](../how-to/write-an-interlock.md).
+Planned: an interlock that reads current equipment state from Relay (the door is open, the pump is running).
 
 ## Rate limits
 

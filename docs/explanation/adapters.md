@@ -24,14 +24,7 @@ routes:
 
 ## Writing one
 
-A class taking `(name, **options)` with `async dry_run(cmd)` and `async execute(cmd)`, registered under the
-`helm.adapters` entry point. Raise `AdapterError` from `dry_run` when the command can't be carried out; Helm then
-blocks it before anyone approves.
-
-```toml
-[project.entry-points."helm.adapters"]
-opcua = "helm_opcua:OpcUaAdapter"
-```
+An adapter type is a plug-in under the `helm.adapters` entry-point group. See [Write an adapter](../how-to/write-an-adapter.md).
 
 At work, plant networks send data up and out through a DMZ, never down into the control layer. A work adapter writes
 through the DMZ to an approved endpoint, with its own approval on top of Helm's.

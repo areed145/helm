@@ -64,25 +64,47 @@ markdown_extensions:
           class: diagram
           format: !!python/name:pymdownx.superfences.fence_code_format
 
+plugins:
+  - search
+  - redirects:
+      redirect_maps:
+        getting-started/index.md: tutorials/index.md
+        getting-started/configuration.md: reference/configuration.md
+        how-it-works/index.md: explanation/index.md
+        how-it-works/scope.md: explanation/scope.md
+        how-it-works/commands.md: explanation/commands.md
+        how-it-works/policies.md: explanation/policies.md
+        how-it-works/adapters.md: explanation/adapters.md
+        how-it-works/audit.md: explanation/audit.md
+
 nav:
   - Home: index.md
-  - Getting started:
-      - getting-started/index.md
-      - Configuration: getting-started/configuration.md
-  - Concepts:
-      - how-it-works/index.md
-      - Principle and scope: how-it-works/scope.md
-      - Commands: how-it-works/commands.md
-      - Policies: how-it-works/policies.md
-      - Adapters: how-it-works/adapters.md
-      - The audit log: how-it-works/audit.md
+  - Tutorials:
+      - tutorials/index.md
+  - How-to guides:
+      - how-to/index.md
+      - Connect Home Assistant: how-to/home-assistant.md
+      - Write an adapter: how-to/write-an-adapter.md
+      - Write an interlock: how-to/write-an-interlock.md
+      - Check the audit log: how-to/check-the-audit-log.md
   - Reference:
       - reference/index.md
+      - Configuration: reference/configuration.md
       - HTTP API: reference/api.md
       - MCP server: reference/mcp.md
       - Events on Relay: reference/events.md
+  - Explanation:
+      - explanation/index.md
+      - Principle and scope: explanation/scope.md
+      - Commands: explanation/commands.md
+      - Policies: explanation/policies.md
+      - Adapters: explanation/adapters.md
+      - The audit log: explanation/audit.md
   - Project:
       - project/index.md
+      - Plan: project/plan.md
+      - Roadmap: project/roadmap.md
+      - Gaps: project/gaps.md
 
 validation:
   anchors: warn

@@ -1,0 +1,62 @@
+# Write an adapter
+
+Adapters are the only code that touches equipment. This guide adds a new adapter type as a plug-in, without changing
+Helm.
+
+## 1. Write the class
+
+An adapter takes `(name, **options)`, where the options are the rest of its entry under `adapters:` in the config.
+It has two async methods, each taking the `Command` and returning a dict that goes into the audit log:
+
+- `dry_run(cmd)`: what `execute` would do, **with no side effects**. Raise `AdapterError` when the command can't be
+  carried out (an unknown target, an action the equipment doesn't have); Helm then blocks it before anyone approves.
+- `execute(cmd)`: do it. Raise `AdapterError` if the equipment refuses; the command ends `failed`, and Helm never
+  retries it on its own.
+
+```python
+from typing import Any
+
+from helm.adapters import AdapterError
+from helm.models import Command
+
+
+class OpcUaAdapter:
+    def __init__(self, name: str, endpoint: str, nodes: dict[str, str]) -> None:
+        self.name, self.endpoint, self.nodes = name, endpoint, nodes
+
+    def _node(self, cmd: Command) -> str:
+        if cmd.target not in self.nodes:
+            raise AdapterError(f"{cmd.target} has no node in adapter {self.name!r}")
+        return self.nodes[cmd.target]
+
+    async def dry_run(self, cmd: Command) -> dict[str, Any]:
+        return {"would": f"write {cmd.params} to {self._node(cmd)} at {self.endpoint}"}
+
+    async def execute(self, cmd: Command) -> dict[str, Any]:
+        node = self._node(cmd)
+        ...  # write through the DMZ to the approved endpoint
+        return {"written": node}
+```
+
+`cmd.target` is a Lattice id, `cmd.action` the action and `cmd.params` its parameters.
+
+## 2. Register it
+
+```toml
+[project.entry-points."helm.adapters"]
+opcua = "helm_opcua:OpcUaAdapter"
+```
+
+## 3. Configure and route to it
+
+```yaml
+adapters:
+  plant: {type: opcua, endpoint: "opc.tcp://dmz-broker:4840", nodes: {ent_01JVALVE7: "ns=2;s=Valve7.SP"}}
+routes:
+  - {match: {action: "valve.*"}, adapter: plant}
+```
+
+Then `helm preview` a command for it, and check that the dry run says exactly what would be written.
+
+At work, plant networks send data up and out through a DMZ, never down into the control layer. A work adapter writes
+through the DMZ to an approved endpoint, with the plant's own approval on top of Helm's.

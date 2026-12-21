@@ -5,7 +5,7 @@
 Helm owns changing the world safely: approvals, interlocks, limits and a record of every command. It owns nothing
 about deciding to change it.
 
-Before adding a capability, place it with the test in `docs/how-it-works/scope.md`. Commands, policies, approvals,
+Before adding a capability, place it with the test in `docs/explanation/scope.md`. Commands, policies, approvals,
 limits, interlocks, dry runs, adapters to equipment and the audit log are in scope. Deciding that something should
 change (Sigint, Dispatch, Seer, a person), assigning the work (Dispatch), moving messages (Relay) and what a thing is
 (Lattice) are not. Helm stays domain-free: policies, routes, adapters and entity mappings are configuration, never
