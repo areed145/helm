@@ -18,7 +18,7 @@ from typing import Any, TypeVar
 from rich.console import RenderableType
 from rich.text import Text
 from textual import on, work
-from textual.app import App, ComposeResult
+from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical, VerticalScroll
 from textual.screen import ModalScreen
@@ -43,6 +43,7 @@ from .console import (
     Server,
     Unreachable,
 )
+from .switcher import Switching
 
 THEME = Theme(
     name="areed145-dark",
@@ -154,6 +155,7 @@ HELP = f"""[b {ACCENT}]Keys[/]
 [b]/[/]      filter this tab
 [b]esc[/]    clear the filter
 [b]r[/]      refresh now
+[b]0[/]      go to another piece, when it is set up
 [b]q[/]      quit
 
 This console only shows things. It can't
@@ -229,7 +231,7 @@ def pane_for(title: str, tid: str) -> TabPane:
     return kind(title, Vertical(table, VerticalScroll(Static(id=f"{tid}-detail"), classes="page")), id=tid)
 
 
-class HelmConsole(App[None]):
+class HelmConsole(Switching[None]):
     TITLE = "helm"
     ENABLE_COMMAND_PALETTE = False
     CSS = f"""
@@ -268,7 +270,7 @@ class HelmConsole(App[None]):
         self.first_tab = tab
         self.splash = splash
         self.every = refresh
-        self.where = server.url
+        self.where = self.switch_base = server.url
         self.health: Row = {}
         self.info: Row = {}  # what Helm says about itself, for Home
         self.info_read = float("-inf")

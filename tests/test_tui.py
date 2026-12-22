@@ -239,3 +239,15 @@ def test_a_console_open_to_anyone_still_leaves_the_api_shut() -> None:
         assert c.get("/terminal/session").json() == {"ok": True}
         assert c.get("/commands").status_code == 401
     assert config(http={"console_sign_in": ""}).http.console_sign_in is True
+
+
+async def test_a_key_goes_to_another_piece(make: Make, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPS_OS_LINKS", "conn=:8110,helm=:1")
+    opened: list[str] = []
+    monkeypatch.setattr(HelmConsole, "open_url", lambda self, url, new_tab=True: opened.append(url))
+    app = make()
+    async with app.run_test(size=(48, 34)) as p:
+        await settle(app, p)
+        await p.press("0", "2", "1")  # 2 is this one
+        await p.pause()
+        assert [url.rpartition(":")[2] for url in opened] == ["8110"]
