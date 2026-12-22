@@ -82,7 +82,15 @@ class HelmService:
 
     async def connect(self) -> None:
         await self.bus.start()
+        self.outbox.retry(self._still_true)
         self.outbox.start()
+
+    def _still_true(self, kind: str, data: dict[str, Any]) -> bool:
+        """Whether an event that was refused can still go out at a start. A request that was waiting for approval can't
+        once it is decided: it would page someone to approve it."""
+        if kind != "control.command.requested" or data.get("state") != CommandState.PENDING:
+            return True
+        return self.get(data["command_id"]).state is CommandState.PENDING
 
     async def _sweeper(self) -> None:
         every = parse_duration(self.cfg.sweep).total_seconds()
@@ -101,15 +109,20 @@ class HelmService:
         await self.bus.close()
 
     def health(self) -> dict[str, Any]:
-        """Not ok when a site's setup is left out: its commands are refused, or go by another policy."""
-        out: dict[str, Any] = {"ok": not self.left_out, "site": self.cfg.site, "relay": self.bus.connected}
-        if self.left_out:
-            out["detail"] = "; ".join(f"{site}'s setup is left out: {why}" for site, why in self.left_out.items())
+        """Not ok when an event was refused by its check, so nobody heard it, nor when a site's setup is left out: its
+        commands are refused, or go by another policy."""
+        n = self.outbox.refused()
+        wrong = [f"{n} event{'s' if n > 1 else ''} refused before reaching Relay; see the log, fix it and restart"] if n else []
+        wrong += [f"{site}'s setup is left out: {why}" for site, why in self.left_out.items()]
+        out: dict[str, Any] = {"ok": not wrong, "site": self.cfg.site, "relay": self.bus.connected}
+        if wrong:
+            out["detail"] = "; ".join(wrong)
         return out
 
     def info(self) -> dict[str, Any]:
         return {"site": self.cfg.site, "relay": self.cfg.relay.enabled, "connected": self.bus.connected,
-                "unsent_events": self.outbox.unsent(), "policies": [p.name for p in self.policies.policies],
+                "unsent_events": self.outbox.unsent(), "refused_events": self.outbox.refused(),
+                "policies": [p.name for p in self.policies.policies],
                 "adapters": sorted(self.adapters), "setups": [r["site"] for r in self.setups.rows()],
                 "audit": self.audit.verify()}
 

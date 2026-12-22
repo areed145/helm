@@ -7,10 +7,10 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from relay import Envelope, Registry, Source
+from relay import Envelope, Source
 
 from helm.app import create_app
-from helm.bus import MemoryBus
+from helm.bus import MemoryBus, own_registry
 from helm.config import Config
 from helm.db import Database
 from helm.service import HelmService
@@ -60,7 +60,7 @@ async def test_every_change_is_audited_and_published() -> None:
     assert [r["event"] for r in rows] == ["setup_changed", "setup_changed", "setup_removed"]
     assert rows[0]["detail"] == HEWIE and svc.audit.verify()["ok"]
     await svc.outbox.flush()
-    registry = Registry.from_paths([Path(__file__).parent.parent / "examples" / "kinds"])
+    registry = own_registry()
     sent: list[Envelope] = svc.bus.published  # type: ignore[attr-defined]
     assert [e.kind for e in sent] == ["control.setup.changed", "control.setup.changed", "control.setup.removed"]
     for e in sent:

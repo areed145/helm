@@ -24,7 +24,8 @@ anyone else is refused. With only the shared token, or none, they are needed and
 | `PUT /api/setups/{site}?dry_run=&by=` | Set a site up, or change it, without a restart. See [Set up a site](../how-to/set-up-a-site.md). Answers `{"site", "changed", "names", "warnings"}`; `dry_run=true` only checks. 409 when a policy's name is taken or an adapter isn't here, 422 when it doesn't load |
 | `DELETE /api/setups/{site}?by=` | Take everything a site added away |
 | `GET /api/me` | Who this request is from: `name` (null if the token doesn't say), `kind`, `roles`, `may` |
-| `GET /api/info` | Site, Relay connection, adapters, policies, audit check |
+| `GET /api/info` | Site, Relay connection, unsent and refused events, adapters, policies, audit check |
+| `GET /healthz` | Liveness: 200 while it can answer. `ok` is false, with a `detail`, while an event is refused by its check or a site's setup is left out |
 
 Errors: `401` for no token or one that proves nothing, `403` for a good token that may not do this or names someone
 else, `503` when the sign-in provider's keys can't be read, `404` for an unknown command, `409` for a decision that can't be made (approving your own command or one you have

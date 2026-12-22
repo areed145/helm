@@ -37,5 +37,5 @@ to it. See [Connect Home Assistant](../how-to/home-assistant.md). Start with lig
 
 ## Join Relay
 
-Register `examples/kinds/control.yaml` at the hub, add `control` to Relay's `topology.domains`, and set
+Register `src/helm/kinds/control.yaml` at the hub, add `control` to Relay's `topology.domains`, and set
 `relay.enabled: true` (or `HELM_NATS_URL`). Every command's steps then appear as `control.<site>.command.*`.

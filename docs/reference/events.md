@@ -25,4 +25,9 @@ was needed, else the last `approved`. `succeeded` and `failed` name `started`, a
 | `control.command.succeeded`, `.failed` | What the adapter reported |
 | `control.setup.changed`, `.removed` | What a [site adds](../how-to/set-up-a-site.md) to this node was changed or taken away: the `site`, who did it (`by`), and its policies, routes and people by name |
 
-Schemas are in `examples/kinds/control.yaml`; register them at the hub.
+Schemas are in `src/helm/kinds/control.yaml`; register them at the hub. Helm checks each event against that file, which
+ships with it, before sending.
+
+An event refused by that check is parked so the rest keep moving. `GET /api/info` counts it as `refused_events`,
+`/healthz` says `"ok": false`, and Helm tries it again at the next start. A request for an approval that has been decided
+since isn't sent, because it would page someone about nothing; it stays in the audit log.

@@ -191,7 +191,7 @@ function toggleTheme() {
 document.getElementById("theme").addEventListener("click", toggleTheme);
 async function health() {
   try { const h = await (await fetch("/healthz")).json(); document.getElementById("site").textContent = h.site || "";
-        document.getElementById("dot").className = "dot " + (h.ok ? "ok" : "no"); }
+        const dot = document.getElementById("dot"); dot.className = "dot " + (h.ok ? "ok" : "no"); dot.title = h.detail || ""; }
   catch { document.getElementById("dot").className = "dot no"; }
 }
 health(); setInterval(health, 15000); show(0);

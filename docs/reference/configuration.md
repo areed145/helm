@@ -7,7 +7,7 @@ complete example. Policies, routes and roles can also come over the API, a site 
 ```yaml
 site: lake
 store: "postgresql://helm@db/helm"      # or sqlite:///path
-relay: {enabled: true, kinds: [kinds/]}
+relay: {enabled: true}                  # Helm's own kinds ship with it; `kinds: [dir/]` adds others to check against
 http:
   port: 8102
   token: "${HELM_TOKEN}"                 # the shared token; it says nothing about who is calling

@@ -14,6 +14,7 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Awaitable, Callable
+from importlib.resources import as_file, files
 from typing import Any, Protocol
 
 from relay import Envelope, Kind, Registry, Relay, Source, SubjectError, ValidationFailed, matches, new_id
@@ -21,6 +22,8 @@ from relay import Envelope, Kind, Registry, Relay, Source, SubjectError, Validat
 from .db import Database, dumps, iso, loads, now
 
 log = logging.getLogger("helm.bus")
+
+DROPPED = "dropped: "  # starts the error of a refused event that isn't sent again
 
 Handler = Callable[[Envelope], Awaitable[None]]
 
@@ -46,6 +49,13 @@ CREATE TABLE IF NOT EXISTS helm_events (
 CREATE INDEX IF NOT EXISTS helm_events_ref ON helm_events (ref);
 CREATE INDEX IF NOT EXISTS helm_events_unsent ON helm_events (sent)
 """
+
+
+def own_registry(paths: list[str] | None = None) -> Registry:
+    """The kinds Helm checks what it sends against. Its own ship with it and win over the same kinds in ``paths``, so a
+    folder left from an older version can't make it refuse its own events."""
+    with as_file(files("helm").joinpath("kinds")) as own:
+        return Registry.from_paths([*(paths or []), own])
 
 
 class Bus(Protocol):
@@ -112,8 +122,8 @@ class RelayBus:
 
     def __init__(self, service: str, site: str, servers: list[str], *, registry_paths: list[str] | None = None,
                  connect_options: dict[str, Any] | None = None) -> None:
-        registry = Registry.from_paths(registry_paths) if registry_paths else None
-        self.relay = Relay(service, site, servers=servers, registry=registry, connect_options=connect_options)
+        self.relay = Relay(service, site, servers=servers, registry=own_registry(registry_paths),
+                           connect_options=connect_options)
         self.site = site
 
     async def start(self) -> None:
@@ -194,6 +204,29 @@ class Outbox:
         row = self.db.one("SELECT COUNT(*) AS n FROM helm_events WHERE sent IS NULL")
         return int(row["n"]) if row else 0
 
+    def refused(self) -> int:
+        """Events that failed a check on the way out, so nobody has heard them."""
+        row = self.db.one("SELECT COUNT(*) AS n FROM helm_events WHERE error IS NOT NULL AND error NOT LIKE ?",
+                          (DROPPED + "%",))
+        return int(row["n"]) if row else 0
+
+    def retry(self, resend: Callable[[str, dict[str, Any]], bool] = lambda kind, data: True) -> int:
+        """Queue every refused event again, for a start: what refused it may be fixed. One that ``resend`` says no to,
+        because it would mislead whoever hears it now, is dropped."""
+        n = dropped = 0
+        with self.db.transaction():
+            for r in self.db.query("SELECT seq, kind, data, error FROM helm_events WHERE error IS NOT NULL "
+                                   "AND error NOT LIKE ? ORDER BY seq", (DROPPED + "%",)):
+                if resend(r["kind"], loads(r["data"])):
+                    self.db.execute("UPDATE helm_events SET sent = NULL, error = NULL WHERE seq = ?", (r["seq"],))
+                    n += 1
+                else:
+                    self.db.execute("UPDATE helm_events SET error = ? WHERE seq = ?", (DROPPED + r["error"], r["seq"]))
+                    dropped += 1
+        if n or dropped:
+            log.warning("outbox: trying %d refused event(s) again, and leaving out %d that no longer hold", n, dropped)
+        return n
+
     async def flush(self) -> int:
         """Publish every unsent event, oldest first. Stops at the first failure and tries again later."""
         n = 0
@@ -202,7 +235,7 @@ class Outbox:
             try:
                 await self.bus.publish(r["kind"], loads(r["data"]), entities=loads(r["entities"]),
                                        correlation=r["correlation"], eid=r["id"], causation=r["causation"])
-            except (ValidationFailed, SubjectError) as e:  # will never succeed: park it, keep the rest moving
+            except (ValidationFailed, SubjectError) as e:  # park it until the next start, keep the rest moving
                 log.error("outbox: %s refused by Relay: %s", r["kind"], e)
                 self.db.execute("UPDATE helm_events SET sent = ?, error = ? WHERE seq = ?", (iso(now()), str(e), r["seq"]))
                 continue
