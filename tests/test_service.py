@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
+from typing import Any
 
 import pytest
 
@@ -62,6 +64,35 @@ async def test_reject_cancel_expire(svc: HelmService) -> None:
     assert svc.expire() == []
     assert svc.expire(now() + timedelta(hours=2)) == [c.id]
     assert svc.get(c.id).state is CommandState.EXPIRED and calls(svc) == []
+
+
+async def test_a_command_runs_once_and_a_no_during_the_checks_wins(svc: HelmService, monkeypatch: pytest.MonkeyPatch) -> None:
+    c = await svc.request("ent_DOOR", "lock.unlock", requested_by="cal")
+    r = await svc.request("ent_DOOR", "lock.unlock", requested_by="cal")
+    x = await svc.request("ent_DOOR", "lock.unlock", requested_by="cal")
+    e = await svc.request("ent_DOOR", "lock.unlock", requested_by="cal")
+    checks = svc.policies.checks
+
+    async def slow(*a: Any) -> list[str]:
+        await asyncio.sleep(0.02)
+        return await checks(*a)
+
+    monkeypatch.setattr(svc.policies, "checks", slow)
+    owners = {"roles": ["owners"]}
+    await asyncio.gather(*(svc.approve(c.id, who, **owners) for who in ("adam", "bea", "dee")))
+    assert len(calls(svc)) == 1 and svc.get(c.id).state is CommandState.SUCCEEDED
+    assert [a.by for a in svc.get(c.id).approvals] == ["adam", "bea", "dee"]
+    assert [a["event"] for a in svc.audit.entries(c.id)].count("started") == 1
+
+    async def expire() -> None:
+        svc.expire(now() + timedelta(hours=2))
+
+    for cmd, no, state in ((r, lambda: svc.reject(r.id, "dee"), CommandState.REJECTED),
+                           (x, lambda: svc.cancel(x.id, "cal"), CommandState.CANCELLED), (e, expire, CommandState.EXPIRED)):
+        await svc.approve(cmd.id, "adam", **owners)
+        out = await asyncio.gather(svc.approve(cmd.id, "bea", **owners), no())
+        assert out[0].state is state and svc.get(cmd.id).state is state
+    assert len(calls(svc)) == 1
 
 
 async def test_blocked_by_limits_interlocks_rate_and_default_deny(svc: HelmService) -> None:

@@ -7,6 +7,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A command runs at most once. Approvals that arrived together could run it twice, and a reject or cancel while Helm was checking it again was lost (#17).
 - Agents and services can't approve or reject a command, whatever its policy says. Before, a policy with no `approvers` let `agent:seer` approve over HTTP (areed145/relay#111).
 - VS Code picks this folder's own `.venv`: the dev kit no longer sets `python.defaultInterpreterPath` to `${workspaceFolder}/...`, which reported an invalid interpreter in the multi-root workspace, and the dev container writes `/workspaces/ops-os.code-workspace` (areed145/relay#133).
 

@@ -275,19 +275,25 @@ class HelmService:
 
     async def _run(self, cmd: Command, actor: str, cause: str) -> Command:
         """Check again (time has passed since the request), then hand the command to its adapter. ``cause`` is the
-        event that let it run (its request, or the last approval); the outcome names the ``started`` event."""
+        event that let it run (its request, or the last approval); the outcome names the ``started`` event.
+
+        The checks wait on others, and meanwhile the command can be approved once more, rejected, cancelled or expired.
+        So whoever moves it out of ``pending`` first decides, and it reaches its adapter at most once."""
         at = now()
         _, reasons = await self._evaluate(cmd, at)
         if cmd.expires and at > cmd.expires:
             reasons.append("its approval window closed")
         with self.db.transaction():
+            state = CommandState.BLOCKED if reasons else CommandState.RUNNING
+            if not self.db.execute("UPDATE helm_commands SET state = ? WHERE id = ? AND state = 'pending'",
+                                   (state.value, cmd.id)):
+                return self.get(cmd.id)
+            cmd = self.get(cmd.id)  # with any approval that came in meanwhile
+            cmd.state, cmd.reasons = state, reasons
+            self._save(cmd)
             if reasons:
-                cmd.state, cmd.reasons = CommandState.BLOCKED, reasons
-                self._save(cmd)
                 self._event(cmd, "blocked", "helm", causation=cause, reasons=reasons)
                 return cmd
-            cmd.state = CommandState.RUNNING
-            self._save(cmd)
             started = self._event(cmd, "started", actor, causation=cause, adapter=cmd.adapter)
         assert cmd.adapter is not None
         try:
