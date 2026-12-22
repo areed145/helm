@@ -23,5 +23,6 @@ was needed, else the last `approved`. `succeeded` and `failed` name `started`, a
 | `control.command.reassigned` | It has another owner (`from`, `to`), as when a shift is handed over (`handover_id`) |
 | `control.command.started` | Handed to its adapter |
 | `control.command.succeeded`, `.failed` | What the adapter reported |
+| `control.setup.changed`, `.removed` | What a [site adds](../how-to/set-up-a-site.md) to this node was changed or taken away: the `site`, who did it (`by`), and its policies, routes and people by name |
 
 Schemas are in `examples/kinds/control.yaml`; register them at the hub.

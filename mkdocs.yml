@@ -84,6 +84,7 @@ nav:
   - How-to guides:
       - how-to/index.md
       - Connect Home Assistant: how-to/home-assistant.md
+      - Set up a site: how-to/set-up-a-site.md
       - Write an adapter: how-to/write-an-adapter.md
       - Write an interlock: how-to/write-an-interlock.md
       - Know who is calling: how-to/sign-in.md

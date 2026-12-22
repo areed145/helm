@@ -19,6 +19,9 @@ policies:
     match: {action: "light.*"}
 ```
 
+Policies that a site [adds over the API](../how-to/set-up-a-site.md) come after the file's, in the order the sites first came.
+So they can allow what was refused so far, and never loosen a policy that is already there.
+
 ## Who may approve
 
 `approvals` is how many people must say yes, and `approvers` lists the roles they may come from; without it, any

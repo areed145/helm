@@ -32,3 +32,10 @@ kinds:
     description: A waiting command was given to someone else, such as the next shift; who asked for it is unchanged
     versions:
       1: {type: object, required: [command_id, target, action, state, from, to], properties: {command_id: {type: string}, target: {type: string}, action: {type: string}, state: {type: string}, from: {type: string}, to: {type: string}, handover_id: {type: string}}}
+  - kind: control.setup.changed
+    description: What a site adds to Helm (its policies, routes and roles) was sent or changed, by name
+    versions:
+      1: &setup {type: object, required: [site, by], properties: {site: {type: string}, by: {type: string}, policies: {type: array, items: {type: string}}, routes: {type: array, items: {type: string}}, people: {type: array, items: {type: string}}}}
+  - kind: control.setup.removed
+    description: What a site added to Helm was taken away
+    versions: {1: *setup}

@@ -13,6 +13,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A site is set up over the API, without a restart (areed145/relay#115). `PUT /api/setups/{site}` takes its policies,
+  routes and roles in the config file's own shape and replaces what it had; the same one again changes nothing, and
+  `dry_run` only checks. A setup's policies come after what is already there, so they can't loosen it. It always takes
+  a caller with its own token and `may: [setup]`, on an open node too, and never an agent. Each change is in the audit
+  log in full, and on Relay as `control.setup.changed` or `control.setup.removed`.
+
 - A waiting command can be reassigned to another person (`POST /commands/{id}/reassign`), so it moves with a Dispatch handover (areed145/relay#50). Commands have an `owner`, who can cancel them, and `GET /commands?owner=` lists theirs. Who asked never changes, and nobody who has owned a command can approve it. It is audited and published as `control.command.reassigned`.
 - Helm knows who is calling. `http.callers` gives each agent and service its own token, and `sign_in` accepts a person's OpenID Connect sign-in, such as Pocket ID's, with roles from their groups. A verified caller can't act as anyone else, and `GET /api/me` says who Helm thinks is asking. Both are off by default (areed145/relay#35, areed145/relay#80).
 - The `site_reachable` interlock: a command to equipment at a site Relay's hub can't hear is blocked, at request and again before it runs. The target's site comes from Lattice (the new `lattice` config) or from the policy (areed145/relay#102).

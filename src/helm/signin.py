@@ -8,7 +8,7 @@ Three ways to say so, all as ``Authorization: Bearer ...``:
 - **The shared token** (``http.token``), which says nothing about who is calling. The request then names its actor in
   its body and Helm takes its word for it. Once ``sign_in`` is on, a shared token may only read.
 
-With none of the three configured, everything is open and names are taken as given.
+With none of the three configured, everything but a site's setup is open and names are taken as given.
 """
 
 from __future__ import annotations
@@ -45,6 +45,7 @@ class May(StrEnum):
 
     REQUEST = "request"  # preview, request, and cancel its own
     DECIDE = "decide"  # approve and reject; the policy's approver roles still apply
+    SETUP = "setup"  # change what a site adds: its policies, routes and roles
 
 
 class Caller(Model):
@@ -53,7 +54,8 @@ class Caller(Model):
 
     name: str
     token: str | None = Field(None, description="Its token, normally ${ENV_VAR}; a caller without one can't get in")
-    may: list[May] | None = Field(None, description="Default: a person may request and decide, any other only request")
+    may: list[May] | None = Field(None, description="Default: a person may request and decide, any other only request. "
+                                                    "Setup is only ever given by name")
 
     @field_validator("name")
     @classmethod
@@ -75,6 +77,8 @@ class Caller(Model):
     def _only_people_decide(self) -> Caller:
         if self.may and May.DECIDE in self.may and self.kind is not ActorKind.PERSON:
             raise ValueError(f"{self.name} is not a person, and only a person may decide a command")
+        if self.may and May.SETUP in self.may and self.kind is ActorKind.AGENT:
+            raise ValueError(f"{self.name} is an agent, and an agent may not change the policies it is held to")
         return self
 
     def actor(self, roles: list[str]) -> Actor:
@@ -117,7 +121,8 @@ class Actor:
         return self.name
 
 
-ANYONE = Actor(None, None, None, frozenset(May))
+# Who may approve what is decided by policies, so changing them always takes a caller's own token, on an open node too.
+ANYONE = Actor(None, None, None, frozenset([May.REQUEST, May.DECIDE]))
 READER = Actor(None, None, None, frozenset())
 
 
@@ -203,7 +208,7 @@ class SignIn:
         if not isinstance(groups, list):
             groups = [groups]
         roles = sorted({r for g in groups for r in self.cfg.roles.get(str(g), [str(g)])})
-        return Actor(name.strip(), ActorKind.PERSON, roles, frozenset(May), id=str(claims["sub"]))
+        return Actor(name.strip(), ActorKind.PERSON, roles, frozenset([May.REQUEST, May.DECIDE]), id=str(claims["sub"]))
 
 
 def _same(a: str, b: str) -> bool:
@@ -257,6 +262,9 @@ def _needs(may: May | None = None) -> Callable[[Request], Awaitable[Actor]]:
         door: Door = request.app.state.door
         who = await door.who(request.headers.get("authorization", ""))
         if may is not None and may not in who.may:
+            if may is May.SETUP:
+                raise HTTPException(403, f"{who.name or 'this request'} may not change a site's setup: "
+                                         "that takes a caller with its own token and may: [setup]")
             if who.name is None:
                 raise HTTPException(403, "the shared token may only read once sign-in is on: sign in, or use your own token")
             raise HTTPException(403, f"{who.name} may not {may.value} commands")
@@ -265,7 +273,8 @@ def _needs(may: May | None = None) -> Callable[[Request], Awaitable[Actor]]:
     return actor
 
 
-# What a route asks for: anyone let in, someone who may request, someone who may decide.
+# What a route asks for: anyone let in, someone who may request, who may decide, or who may change a site's setup.
 Reader = Annotated[Actor, Depends(_needs())]
 Requester = Annotated[Actor, Depends(_needs(May.REQUEST))]
 Decider = Annotated[Actor, Depends(_needs(May.DECIDE))]
+Installer = Annotated[Actor, Depends(_needs(May.SETUP))]
