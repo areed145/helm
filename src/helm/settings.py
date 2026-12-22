@@ -63,6 +63,15 @@ class HttpConfig(Model):
     host: str = "0.0.0.0"
     port: int = 8102
     token: str | None = None
+    console: bool = Field(True, description="Serve the terminal console at /; when false, / is the web page")
+    console_sign_in: bool = Field(True, description="A browser gives the token once to open the terminal console")
+    consoles: int = Field(8, ge=1, description="How many terminal consoles can be open at once, about 80 MB each")
+
+    @field_validator("console_sign_in", mode="before")
+    @classmethod
+    def _blank(cls, v: Any) -> Any:
+        """Left empty in an env file means not set, and not set asks for the token."""
+        return True if v == "" else v
 
     @field_validator("token")
     @classmethod
@@ -98,6 +107,7 @@ ENV = {
     "HELM_STORE": ("store",),
     "HELM_TOKEN": ("http", "token"),
     "HELM_PORT": ("http", "port"),
+    "HELM_CONSOLE_SIGN_IN": ("http", "console_sign_in"),
     "HELM_NATS_USER": ("nats", "user"),
     "HELM_NATS_PASSWORD": ("nats", "password"),
     "HELM_NATS_CREDS": ("nats", "creds"),

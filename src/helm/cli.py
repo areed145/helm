@@ -1,14 +1,30 @@
-"""``helm``: run the service or its MCP server, preview a command, verify the audit log, or try a demo."""
+"""``helm``: open the terminal console, run the service or its MCP server, preview a command, verify the audit log, or demo."""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
 import json
+import os
 import sys
 
 from . import __version__
 from .config import Config, load_config
+
+
+def _console(cfg: Config, a: argparse.Namespace) -> None:
+    try:
+        from .console import Server
+        from .tui import TABS, HelmConsole
+    except ImportError as e:
+        sys.exit(f"helm: the console needs the tui extra: pip install 'helm-control[tui]' ({e})")
+    if a.tab not in TABS:
+        sys.exit(f"helm: no tab {a.tab!r}: one of {', '.join(TABS)}")
+    url = a.url or os.environ.get("HELM_URL") or f"http://127.0.0.1:{cfg.http.port}"
+    app = HelmConsole(Server(url, cfg.http.token), tab=a.tab,
+                      splash=not a.no_splash and "NO_COLOR" not in os.environ)
+    app.run()
+    sys.exit(app.return_code or 0)
 
 
 def _serve(cfg: Config, a: argparse.Namespace) -> None:
@@ -16,7 +32,8 @@ def _serve(cfg: Config, a: argparse.Namespace) -> None:
 
     from .app import create_app
 
-    uvicorn.run(create_app(cfg), host=a.host or cfg.http.host, port=a.port or cfg.http.port, log_level="info")
+    cfg.http.host, cfg.http.port = a.host or cfg.http.host, a.port or cfg.http.port  # the served console reads them
+    uvicorn.run(create_app(cfg), host=cfg.http.host, port=cfg.http.port, log_level="info")
 
 
 def _mcp(cfg: Config, a: argparse.Namespace) -> None:
@@ -74,11 +91,16 @@ def _demo(cfg: Config, a: argparse.Namespace) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(prog="helm", description="Helm: change the world safely, and keep a record.")
+    p = argparse.ArgumentParser(prog="helm", description="Helm: change the world safely, and keep a record. "
+                                "With no command, opens the terminal console on a running Helm.")
     p.add_argument("--version", action="version", version=f"helm {__version__}")
     p.add_argument("-c", "--config", help="YAML config (default $HELM_CONFIG)")
-    sub = p.add_subparsers(dest="cmd", required=True)
-    s = sub.add_parser("serve", help="run the API and the console")
+    c = p.add_argument_group("console (the default)")
+    c.add_argument("--url", help="the Helm to open (default $HELM_URL, else this machine's)")
+    c.add_argument("--tab", default="home", help="the tab to open on, such as waiting or audit")
+    c.add_argument("--no-splash", action="store_true", help="skip the banner")
+    sub = p.add_subparsers(dest="cmd")
+    s = sub.add_parser("serve", help="run the API, the terminal console and the web page")
     s.add_argument("--host")
     s.add_argument("--port", type=int)
     m = sub.add_parser("mcp", help="run the MCP server")
@@ -95,4 +117,4 @@ def main(argv: list[str] | None = None) -> None:
         cfg = load_config(a.config)
     except Exception as e:
         sys.exit(f"helm: {e}")
-    {"serve": _serve, "mcp": _mcp, "preview": _preview, "verify": _verify, "demo": _demo}[a.cmd](cfg, a)
+    {None: _console, "serve": _serve, "mcp": _mcp, "preview": _preview, "verify": _verify, "demo": _demo}[a.cmd](cfg, a)

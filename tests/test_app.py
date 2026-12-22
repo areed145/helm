@@ -17,7 +17,8 @@ def test_api_round_trip() -> None:
     with TestClient(create_app(cfg, HelmService(cfg, Database("memory"), MemoryBus()))) as c:
         assert c.get("/healthz").json()["ok"] is True
         assert c.get("/commands").status_code == 401
-        assert "<title>Helm</title>" in c.get("/").text
+        assert "<title>Helm</title>" in c.get("/web").text
+        assert "terminal" in c.get("/").text and c.get("/terminal/session").status_code == 401
         p = c.post("/commands/preview", headers=H, json={"target": "ent_DOOR", "action": "lock.unlock"}).json()
         assert p["allowed"] and p["approvals_needed"] == 2
         r = c.post("/commands", headers=H, json={"target": "ent_DOOR", "action": "lock.unlock", "requested_by": "adam"})

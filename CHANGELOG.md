@@ -22,6 +22,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A terminal console: `helm` with no command, and in the browser at `/`, on a computer or a phone. It shows what waits for approval, commands, policies, what each site adds and the audit log. It only shows things: nothing in it asks for or decides a command. The web page moves to `/web`. `http.console`, `http.console_sign_in` and `http.consoles` set how it is served (#29).
 - A new Home Assistant device needs no change to Helm's file (#23, areed145/relay#20). With `site` on a `homeassistant`
   adapter, a target's entity is read from its `ha_entity` identifier in Lattice, and `entities` is only an override. A
   target Lattice doesn't know, has at another house, or shares with another id is refused. Without `site` nothing

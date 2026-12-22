@@ -13,7 +13,8 @@ labeled `helm`. The [Ops OS roadmap](https://areed145.github.io/relay/ops-os/roa
 | Adapters: `log`, `homeassistant` | Built; Home Assistant tested against a fake server |
 | Hash-chained audit log and `verify` | Built, tested |
 | Outbox to Relay as `control.<site>.command.*` | Built, tested over a real NATS |
-| HTTP API, MCP server (no approve tool), CLI, console | Built; console is a read-only first cut |
+| HTTP API, MCP server (no approve tool), CLI | Built, tested |
+| [Terminal console](../reference/console.md), in a shell and in the browser | Built; it only shows things until Helm is known to work |
 | Running at the houses | Not started |
 
 ## Next steps

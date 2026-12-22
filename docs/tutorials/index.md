@@ -21,7 +21,7 @@ The example config routes every action to the `log` adapter, so nothing changes 
 
 ```bash
 helm -c examples/helm.local.yaml preview ent_01JFRONTDOOR lock.unlock
-helm -c examples/helm.local.yaml serve       # API and console on http://localhost:8102
+helm -c examples/helm.local.yaml serve       # terminal console on http://localhost:8102
 ```
 
 ```bash

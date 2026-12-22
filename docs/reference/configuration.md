@@ -11,6 +11,9 @@ relay: {enabled: true}                  # Helm's own kinds ship with it; `kinds:
 http:
   port: 8102
   token: "${HELM_TOKEN}"                 # the shared token; it says nothing about who is calling
+  console: true                          # serve the terminal console at /; when false, / is the web page
+  console_sign_in: true                  # a browser gives the token once to open it; HELM_CONSOLE_SIGN_IN
+  consoles: 8                            # how many can be open at once, about 80 MB each
   callers:                               # services and agents, each with its own token
     - {name: "agent:seer", token: "${SEER_HELM_TOKEN}"}
     - {name: "service:conn", token: "${CONN_HELM_TOKEN}", may: []}   # reads only
@@ -69,5 +72,7 @@ lattice:                                 # asked which site a target is at, by t
 | `HELM_CONFIG` | The config file |
 | `HELM_SITE`, `HELM_STORE`, `HELM_PORT` | `site`, `store`, `http.port` |
 | `HELM_TOKEN` | `http.token`, the shared bearer token for the API |
+| `HELM_CONSOLE_SIGN_IN` | `http.console_sign_in`: `false` lets anyone who can reach Helm open the [console](console.md#in-the-browser), which only shows things |
+| `HELM_URL` | The Helm that `helm` with no command opens |
 | `HELM_NATS_URL` | `nats.servers`, and turns `relay.enabled` on |
 | `HELM_NATS_USER`, `HELM_NATS_PASSWORD`, `HELM_NATS_CREDS` | NATS credentials |
