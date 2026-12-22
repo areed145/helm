@@ -4,14 +4,18 @@
     helm mcp --transport http --port 8103      # streamable HTTP
 
 Claude Code: ``claude mcp add helm -- helm mcp -c /etc/helm/helm.yaml``
+
+Whoever comes through here is an agent. Over HTTP, once the config has ``http.callers``, an agent needs its own token
+and is recorded under the name that token belongs to.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from .models import CommandState
+from .models import ActorKind, CommandState
 from .service import HelmService
+from .signin import Door, May
 
 INSTRUCTIONS = """Helm carries out commands on equipment (lights, locks, HVAC, valves) safely. Every command needs a
 policy that allows it, passes limits and interlocks, and may need a person's approval before it runs. Always call
@@ -19,10 +23,39 @@ preview first and show the person what would happen. request_command only asks; 
 You cannot approve commands. Targets are Lattice entity ids."""
 
 
+def agent_name(given: str) -> str:
+    """The name to record for a caller that only says who it is: always an agent's."""
+    given = given.strip()
+    return given if ActorKind.of(given) is not ActorKind.PERSON else f"agent:{given}" if given else "agent"
+
+
 def build_server(svc: HelmService) -> Any:
     from fastmcp import FastMCP
+    from fastmcp.server.auth import AccessToken, TokenVerifier
+    from fastmcp.server.dependencies import get_access_token
 
-    mcp = FastMCP(name="helm", instructions=INSTRUCTIONS)
+    http = svc.cfg.http
+    door = Door(None, [c for c in http.callers if c.kind is not ActorKind.PERSON], None, svc.roles_of)
+
+    class Callers(TokenVerifier):
+        async def verify_token(self, token: str) -> AccessToken | None:
+            who = door.caller(token)
+            if who is None or who.name is None:
+                return None
+            return AccessToken(token=token, client_id=who.name, scopes=[str(m) for m in who.may])
+
+    def me(given: str) -> str:
+        """Who is calling, once their token says so; else the agent they say they are."""
+        token = get_access_token()
+        if token is None:
+            return agent_name(given)
+        if May.REQUEST not in token.scopes:
+            raise PermissionError(f"{token.client_id} may not request commands")
+        if given not in ("agent", token.client_id):
+            raise PermissionError(f"this token is {token.client_id}'s, so it can't act as {given}")
+        return token.client_id
+
+    mcp = FastMCP(name="helm", instructions=INSTRUCTIONS, auth=Callers() if http.callers else None)
 
     @mcp.tool
     def policies() -> list[dict[str, Any]]:
@@ -32,13 +65,13 @@ def build_server(svc: HelmService) -> Any:
     @mcp.tool
     async def preview(target: str, action: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         """Dry run: which policy applies, what would block it, and exactly what would be sent. Changes nothing."""
-        return await svc.preview(target, action, params, requested_by="agent")
+        return await svc.preview(target, action, params, requested_by=me("agent"))
 
     @mcp.tool
     async def request_command(target: str, action: str, reason: str, params: dict[str, Any] | None = None,
                               case_id: str | None = None, requested_by: str = "agent") -> dict[str, Any]:
         """Ask for a command. It runs at once only if its policy needs no approval; else it waits for a person."""
-        return (await svc.request(target, action, params, requested_by=requested_by, reason=reason,
+        return (await svc.request(target, action, params, requested_by=me(requested_by), reason=reason,
                                   case_id=case_id)).model_dump(mode="json")
 
     @mcp.tool

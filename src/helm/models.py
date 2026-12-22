@@ -41,6 +41,7 @@ class ActorKind(StrEnum):
 
 class Approval(BaseModel):
     by: str
+    by_id: str | None = Field(None, description="The sign-in provider's id for them, when they signed in")
     at: datetime
     note: str = ""
 
@@ -51,6 +52,7 @@ class Command(BaseModel):
     action: str = Field(description="What to do, such as 'light.turn_on' or 'valve.set_position'")
     params: dict[str, Any] = Field(default_factory=dict)
     requested_by: str
+    requested_by_id: str | None = Field(None, description="The sign-in provider's id for a person who signed in")
     reason: str = ""
     case_id: str | None = None
     correlation: str | None = None

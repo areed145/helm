@@ -14,5 +14,8 @@ claude mcp add helm -- helm mcp -c /etc/helm/helm.yaml
 | `get_command` | One command with its audit trail |
 | `pending_commands` | Commands waiting for approval |
 
+Whoever comes through MCP is recorded as an agent: a name without a prefix gets `agent:`. Over HTTP, once
+`http.callers` is set, each agent needs its own token and is recorded under that token's name.
+
 There is no approve tool. The server's instructions tell agents to preview first and show the person what would
 happen.

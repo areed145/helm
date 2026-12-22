@@ -29,6 +29,13 @@ def parse_duration(text: str | int | float) -> timedelta:
     return timedelta(**{_UNITS[m.group(2)]: int(m.group(1))})
 
 
+def env(value: str | None) -> str | None:
+    """``${NAME}`` reads the environment, so secrets stay out of the file."""
+    if value and value.startswith("${") and value.endswith("}"):
+        return os.environ.get(value[2:-1])
+    return value
+
+
 class Model(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

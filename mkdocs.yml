@@ -86,6 +86,7 @@ nav:
       - Connect Home Assistant: how-to/home-assistant.md
       - Write an adapter: how-to/write-an-adapter.md
       - Write an interlock: how-to/write-an-interlock.md
+      - Know who is calling: how-to/sign-in.md
       - Check the audit log: how-to/check-the-audit-log.md
   - Reference:
       - reference/index.md

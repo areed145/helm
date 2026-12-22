@@ -45,6 +45,11 @@ class CommandError(ValueError):
     """A request that can't be done as asked: approving your own command, approving twice, a finished command."""
 
 
+def _same(name: str, name_id: str | None, other: str, other_id: str | None) -> bool:
+    """Whether two actors are one person: the same name, or the same sign-in under a name since changed."""
+    return name == other or (name_id is not None and name_id == other_id)
+
+
 class HelmService:
     def __init__(self, cfg: Config, db: Database, bus: Bus, adapters: dict[str, Adapter] | None = None,
                  finder: SiteFinder | None = None) -> None:
@@ -154,11 +159,11 @@ class HelmService:
                                   causation=causation)
 
     def _new(self, target: str, action: str, params: dict[str, Any] | None, requested_by: str, reason: str,
-             case_id: str | None, correlation: str | None) -> Command:
+             case_id: str | None, correlation: str | None, requested_by_id: str | None = None) -> Command:
         t = now()
         cmd = Command(id=f"cmd_{new_id()}", target=target, action=action, params=dict(params or {}),
-                      requested_by=requested_by, reason=reason, case_id=case_id, correlation=correlation,
-                      created=t, updated=t)
+                      requested_by=requested_by, requested_by_id=requested_by_id, reason=reason, case_id=case_id,
+                      correlation=correlation, created=t, updated=t)
         cmd.adapter = self._route(cmd)
         return cmd
 
@@ -180,12 +185,12 @@ class HelmService:
 
     async def request(self, target: str, action: str, params: dict[str, Any] | None = None, *, requested_by: str,
                       reason: str = "", case_id: str | None = None, correlation: str | None = None,
-                      causation: str | None = None) -> Command:
+                      causation: str | None = None, requested_by_id: str | None = None) -> Command:
         """Ask for a command. It runs at once if its policy needs no approvals, else waits as ``pending``.
 
         ``causation`` is the id of the message that directly caused the request (say, the Dispatch event a step
         acted on); a person's own request has none."""
-        cmd = self._new(target, action, params, requested_by, reason, case_id, correlation)
+        cmd = self._new(target, action, params, requested_by, reason, case_id, correlation, requested_by_id)
         at = cmd.created
         policy, reasons = await self._evaluate(cmd, at)
         if cmd.adapter:
@@ -228,20 +233,21 @@ class HelmService:
             raise CommandError(f"{by} is {'an agent' if kind is ActorKind.AGENT else 'a service'}, "
                                f"and only a person can {verb} a command")
 
-    async def approve(self, command_id: str, by: str, note: str = "", roles: list[str] | None = None) -> Command:
+    async def approve(self, command_id: str, by: str, note: str = "", roles: list[str] | None = None,
+                      by_id: str | None = None) -> Command:
         """Add one approval, which only a person can give. The requester can't approve their own command, and nobody
         can approve twice."""
         self._person(by, "approve")
         with self.db.transaction():
             cmd = self._pending(command_id)
-            if by == cmd.requested_by:
+            if _same(by, by_id, cmd.requested_by, cmd.requested_by_id):
                 raise CommandError("the requester can't approve their own command")
-            if any(a.by == by for a in cmd.approvals):
+            if any(_same(by, by_id, a.by, a.by_id) for a in cmd.approvals):
                 raise CommandError(f"{by} already approved this command")
             have = roles if roles is not None else self.roles_of(by)
             if cmd.approvers and not set(have) & set(cmd.approvers):
                 raise CommandError(f"approving needs one of the roles {cmd.approvers}")
-            cmd.approvals.append(Approval(by=by, at=now(), note=note))
+            cmd.approvals.append(Approval(by=by, by_id=by_id, at=now(), note=note))
             self._save(cmd)
             approved = self._event(cmd, "approved", by, note=note, approvals=len(cmd.approvals), needed=cmd.approvals_needed)
         if len(cmd.approvals) >= cmd.approvals_needed:
@@ -257,10 +263,10 @@ class HelmService:
             self._event(cmd, "rejected", by, note=note)
         return cmd
 
-    async def cancel(self, command_id: str, by: str) -> Command:
+    async def cancel(self, command_id: str, by: str, by_id: str | None = None) -> Command:
         with self.db.transaction():
             cmd = self._pending(command_id)
-            if by != cmd.requested_by:
+            if not _same(by, by_id, cmd.requested_by, cmd.requested_by_id):
                 raise CommandError("only the requester can cancel a command")
             cmd.state = CommandState.CANCELLED
             self._save(cmd)
