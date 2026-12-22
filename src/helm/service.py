@@ -20,7 +20,7 @@ from .audit import AuditLog
 from .bus import Bus, Outbox
 from .config import Config
 from .db import Database, dumps, iso, loads, now, parse_time
-from .models import Approval, Command, CommandState
+from .models import ActorKind, Approval, Command, CommandState
 from .policy import Policies, Policy
 from .reach import LatticeSites, SiteFinder
 from .settings import parse_duration
@@ -219,8 +219,19 @@ class HelmService:
             raise CommandError(f"command {command_id} is {cmd.state.value}")
         return cmd
 
+    @staticmethod
+    def _person(by: str, verb: str) -> None:
+        """Agents and services may preview and request, never decide, whatever the policy says."""
+        if not by.strip():
+            raise CommandError(f"a person's name is needed to {verb} a command")
+        if (kind := ActorKind.of(by)) is not ActorKind.PERSON:
+            raise CommandError(f"{by} is {'an agent' if kind is ActorKind.AGENT else 'a service'}, "
+                               f"and only a person can {verb} a command")
+
     async def approve(self, command_id: str, by: str, note: str = "", roles: list[str] | None = None) -> Command:
-        """Add one approval. The requester can't approve their own command, and nobody can approve twice."""
+        """Add one approval, which only a person can give. The requester can't approve their own command, and nobody
+        can approve twice."""
+        self._person(by, "approve")
         with self.db.transaction():
             cmd = self._pending(command_id)
             if by == cmd.requested_by:
@@ -238,6 +249,7 @@ class HelmService:
         return cmd
 
     async def reject(self, command_id: str, by: str, note: str = "") -> Command:
+        self._person(by, "reject")
         with self.db.transaction():
             cmd = self._pending(command_id)
             cmd.state, cmd.reasons = CommandState.REJECTED, [f"rejected by {by}" + (f": {note}" if note else "")]

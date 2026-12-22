@@ -19,6 +19,15 @@ policies:
     match: {action: "light.*"}
 ```
 
+## Who may approve
+
+`approvals` is how many people must say yes, and `approvers` lists the roles they may come from; without it, any
+second person will do. Two rules hold under every policy, and no policy can turn them off:
+
+- **Only a person approves or rejects.** An actor named `agent:<name>` or `service:<name>` is refused. A low-risk
+  command that should run without a person gets a policy with no approvals instead.
+- **The requester never approves their own command.**
+
 ## Limits
 
 Per parameter: `min`, `max`, `allowed` (a list of values) and `required`. A non-number against `min` or `max` fails.
