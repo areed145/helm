@@ -12,11 +12,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Helm knows who is calling. `http.callers` gives each agent and service its own token, and `sign_in` accepts a person's OpenID Connect sign-in, such as Pocket ID's, with roles from their groups. A verified caller can't act as anyone else, and `GET /api/me` says who Helm thinks is asking. Both are off by default (areed145/relay#35, areed145/relay#80).
 - The `site_reachable` interlock: a command to equipment at a site Relay's hub can't hear is blocked, at request and again before it runs. The target's site comes from Lattice (the new `lattice` config) or from the policy (areed145/relay#102).
 - The shared developer kit's work tracking: bug and gap issue forms, a pull request template that links its issue, a Triage workflow that keeps the `needs triage` label honest, a Drills workflow that runs the five drills in `relay/drill/` against each change, and a shorter "Working here" section in `CLAUDE.md`.
 
 ### Changed
 
+- Over MCP every caller is recorded as an agent: a name without a prefix gets `agent:`.
 - The roadmap names Pocket ID as the source of roles at home, not Authentik (relay#35).
 - Commands follow the correlation rule (Ops OS #12): a request from a case keeps the case's correlation, and one that
   nothing caused starts a chain from its `requested` event, so every later event carries it.

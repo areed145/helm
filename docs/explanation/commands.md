@@ -24,4 +24,6 @@ A policy's `approvals` sets how many distinct people must approve, and `approver
 anyone). The requester can never approve their own command, and nobody approves twice. When the last approval arrives,
 Helm checks limits and interlocks **again** (time has passed) and runs the command, or blocks it.
 
-Agents get no approve tool over MCP: approving is for people.
+Agents get no approve tool over MCP, and Helm refuses an agent's or a service's approval over HTTP too: approving is
+for people. With [sign-in](../how-to/sign-in.md), "the requester" and "distinct people" rest on who signed in, not on a
+name in the request, and hold even if a person's name changes in between.

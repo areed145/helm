@@ -1,6 +1,7 @@
 """The HTTP API and the console, served by ``helm serve`` (default port 8102).
 
-Every route except ``/healthz`` and ``/`` needs ``Authorization: Bearer <HELM_TOKEN>`` when a token is set.
+Every route except ``/healthz`` and ``/`` needs ``Authorization: Bearer ...`` once a token, a caller or sign-in is
+configured. :mod:`helm.signin` turns it into who is asking.
 """
 
 from __future__ import annotations
@@ -9,6 +10,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
+import httpx
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
@@ -16,15 +18,16 @@ from . import __version__
 from .config import Config
 from .db import Database
 from .models import Command, CommandState
-from .node import guard, make_bus, mount_basics
+from .node import make_bus, mount_basics
 from .service import CommandError, HelmService
+from .signin import Decider, Door, Reader, Requester
 
 
 class CommandIn(BaseModel):
     target: str = Field(examples=["ent_01JPORCH"])
     action: str = Field(examples=["light.turn_on"])
     params: dict[str, Any] = Field(default_factory=dict, examples=[{"brightness_pct": 40}])
-    requested_by: str
+    requested_by: str | None = Field(None, description="Needed unless the token says who is asking")
     reason: str = ""
     case_id: str | None = None
     correlation: str | None = None
@@ -35,11 +38,11 @@ class PreviewIn(BaseModel):
     target: str
     action: str
     params: dict[str, Any] = Field(default_factory=dict)
-    requested_by: str = "api"
+    requested_by: str | None = None
 
 
 class DecisionIn(BaseModel):
-    by: str
+    by: str | None = Field(None, description="Needed unless the token says who is asking")
     note: str = ""
 
 
@@ -56,7 +59,8 @@ async def call(fn: Callable[[], Awaitable[Command]]) -> dict[str, Any]:
         raise HTTPException(409, str(e)) from e
 
 
-def create_app(cfg: Config, service: HelmService | None = None, *, start: bool = True) -> FastAPI:
+def create_app(cfg: Config, service: HelmService | None = None, *, start: bool = True,
+               transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
     svc = service or build_service(cfg)
 
     @asynccontextmanager
@@ -72,56 +76,66 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
     app = FastAPI(title="Helm", version=__version__, lifespan=lifespan,
                   description="Control: approval-gated commands to equipment, with interlocks, limits and an audit log.")
     app.state.service = svc
-    g = guard(cfg.http.token)
+    app.state.door = Door(cfg.http.token, cfg.http.callers, cfg.sign_in, svc.roles_of, transport)
     mount_basics(app, lambda: {"ok": True, "site": cfg.site, "relay": svc.bus.connected})
 
-    @app.get("/api/info", dependencies=g)
-    async def info() -> dict[str, Any]:
+    @app.get("/api/info")
+    async def info(who: Reader) -> dict[str, Any]:
         return svc.info() | {"version": __version__}
 
-    @app.get("/api/policies", dependencies=g)
-    async def policies() -> list[dict[str, Any]]:
+    @app.get("/api/me")
+    async def me(who: Reader) -> dict[str, Any]:
+        """Who this request is from, as Helm sees it. ``name`` is null when the token doesn't say."""
+        return {"name": who.name, "kind": who.kind, "roles": who.roles or [], "may": sorted(who.may)}
+
+    @app.get("/api/policies")
+    async def policies(who: Reader) -> list[dict[str, Any]]:
         return [p.model_dump(mode="json") for p in svc.policies.policies]
 
-    @app.post("/commands/preview", dependencies=g)
-    async def preview(body: PreviewIn) -> dict[str, Any]:
-        return await svc.preview(body.target, body.action, body.params, requested_by=body.requested_by)
+    @app.post("/commands/preview")
+    async def preview(who: Requester, body: PreviewIn) -> dict[str, Any]:
+        by = who.name or body.requested_by or "api"
+        return await svc.preview(body.target, body.action, body.params, requested_by=who.named(by, "requested_by"))
 
-    @app.post("/commands", dependencies=g, status_code=201)
-    async def request(body: CommandIn) -> dict[str, Any]:
-        return await call(lambda: svc.request(body.target, body.action, body.params, requested_by=body.requested_by,
+    @app.post("/commands", status_code=201)
+    async def request(who: Requester, body: CommandIn) -> dict[str, Any]:
+        by = who.named(body.requested_by, "requested_by")
+        return await call(lambda: svc.request(body.target, body.action, body.params, requested_by=by, requested_by_id=who.id,
                                               reason=body.reason, case_id=body.case_id, correlation=body.correlation,
                                               causation=body.causation))
 
-    @app.get("/commands", dependencies=g)
-    async def commands(state: CommandState | None = None, target: str | None = None,
+    @app.get("/commands")
+    async def commands(who: Reader, state: CommandState | None = None, target: str | None = None,
                        limit: int = Query(100, ge=1, le=1000)) -> list[dict[str, Any]]:
         return [c.model_dump(mode="json") for c in svc.commands(state, target, limit)]
 
-    @app.get("/commands/{command_id}", dependencies=g)
-    async def command(command_id: str) -> dict[str, Any]:
+    @app.get("/commands/{command_id}")
+    async def command(who: Reader, command_id: str) -> dict[str, Any]:
         async def go() -> Command:
             return svc.get(command_id)
         return await call(go) | {"audit": svc.audit.entries(command_id)}
 
-    @app.post("/commands/{command_id}/approve", dependencies=g)
-    async def approve(command_id: str, body: DecisionIn) -> dict[str, Any]:
-        return await call(lambda: svc.approve(command_id, body.by, body.note))
+    @app.post("/commands/{command_id}/approve")
+    async def approve(who: Decider, command_id: str, body: DecisionIn) -> dict[str, Any]:
+        by = who.named(body.by, "by")
+        return await call(lambda: svc.approve(command_id, by, body.note, roles=who.roles, by_id=who.id))
 
-    @app.post("/commands/{command_id}/reject", dependencies=g)
-    async def reject(command_id: str, body: DecisionIn) -> dict[str, Any]:
-        return await call(lambda: svc.reject(command_id, body.by, body.note))
+    @app.post("/commands/{command_id}/reject")
+    async def reject(who: Decider, command_id: str, body: DecisionIn) -> dict[str, Any]:
+        by = who.named(body.by, "by")
+        return await call(lambda: svc.reject(command_id, by, body.note))
 
-    @app.post("/commands/{command_id}/cancel", dependencies=g)
-    async def cancel(command_id: str, body: DecisionIn) -> dict[str, Any]:
-        return await call(lambda: svc.cancel(command_id, body.by))
+    @app.post("/commands/{command_id}/cancel")
+    async def cancel(who: Requester, command_id: str, body: DecisionIn) -> dict[str, Any]:
+        by = who.named(body.by, "by")
+        return await call(lambda: svc.cancel(command_id, by, who.id))
 
-    @app.get("/audit", dependencies=g)
-    async def audit(command: str | None = None, limit: int = Query(200, ge=1, le=5000)) -> list[dict[str, Any]]:
+    @app.get("/audit")
+    async def audit(who: Reader, command: str | None = None, limit: int = Query(200, ge=1, le=5000)) -> list[dict[str, Any]]:
         return svc.audit.entries(command, limit)
 
-    @app.get("/audit/verify", dependencies=g)
-    async def verify() -> dict[str, Any]:
+    @app.get("/audit/verify")
+    async def verify(who: Reader) -> dict[str, Any]:
         return svc.audit.verify()
 
     return app

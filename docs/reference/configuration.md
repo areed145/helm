@@ -7,9 +7,18 @@ complete example.
 site: lake
 store: "postgresql://helm@db/helm"      # or sqlite:///path
 relay: {enabled: true, kinds: [kinds/]}
-http: {port: 8102, token: "..."}
+http:
+  port: 8102
+  token: "${HELM_TOKEN}"                 # the shared token; it says nothing about who is calling
+  callers:                               # services and agents, each with its own token
+    - {name: "agent:seer", token: "${SEER_HELM_TOKEN}"}
+    - {name: "service:conn", token: "${CONN_HELM_TOKEN}", may: []}   # reads only
 
-roles: {adam: [owners], bea: [owners]}  # until the shared sign-in supplies roles
+roles: {adam: [owners], bea: [owners]}  # for people who don't come through sign_in
+sign_in:                                 # optional: people sign in, see below
+  issuer: https://id.example.net
+  audience: ["<client id of Conn>"]
+  roles: {house: [owners]}
 sweep: 30s                               # how often unapproved commands are expired
 
 adapters:                                # name -> adapter; see Adapters
@@ -26,12 +35,37 @@ lattice:                                 # asked which site a target is at, by t
   token: "${LATTICE_TOKEN}"
 ```
 
-`${NAME}` in an adapter's or `lattice`'s `token` reads the environment, so secrets stay out of the file.
+## Who is calling
+
+[Know who is calling](../how-to/sign-in.md) sets these up.
+
+`http.callers` gives a service or an agent its own token:
+
+| Key | Sets |
+|---|---|
+| `name` | Who it is, and by its prefix what: `agent:seer`, `service:conn`, or a person's plain name |
+| `token` | Its token. A caller whose variable is unset can't get in, and Helm's log says so |
+| `may` | `request` (preview, request, cancel its own) and `decide` (approve, reject). Default: a person has both, anyone else `request`. Everyone may read. `decide` for an agent or a service is a configuration error |
+
+`sign_in` accepts tokens that an OpenID Connect provider issued to a person:
+
+| Key | Sets |
+|---|---|
+| `issuer` | The provider, whose published keys check every token |
+| `audience` | The client ids whose tokens to accept |
+| `name_claim` | The claim with the person's name (`preferred_username`). A token without it isn't a person's and is refused |
+| `roles_claim` | The claim with their groups (`groups`) |
+| `roles` | Group to the roles it gives. A group not listed is a role of the same name |
+| `timeout` | Seconds to wait for the provider's keys (5) |
+
+## Secrets
+
+`${NAME}` in `http.token` reads the environment, and Helm won't start if it isn't set. `${NAME}` in a caller's, an adapter's or `lattice`'s `token` reads the environment, so secrets stay out of the file.
 
 | Variable | Sets |
 |---|---|
 | `HELM_CONFIG` | The config file |
 | `HELM_SITE`, `HELM_STORE`, `HELM_PORT` | `site`, `store`, `http.port` |
-| `HELM_TOKEN` | `http.token`, the bearer token for the API |
+| `HELM_TOKEN` | `http.token`, the shared bearer token for the API |
 | `HELM_NATS_URL` | `nats.servers`, and turns `relay.enabled` on |
 | `HELM_NATS_USER`, `HELM_NATS_PASSWORD`, `HELM_NATS_CREDS` | NATS credentials |

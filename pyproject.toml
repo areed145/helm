@@ -17,6 +17,7 @@ dependencies = [
   "PyYAML>=6.0",
   "fastapi>=0.110",
   "uvicorn[standard]>=0.29",
+  "PyJWT[crypto]>=2.10",
 ]
 
 [project.optional-dependencies]

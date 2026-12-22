@@ -3,6 +3,11 @@ site: local
 store: "sqlite:///helm.db"
 relay: {enabled: false, kinds: [examples/kinds]}
 http: {port: 8102}
+# To know who is calling (docs: how-to/sign-in):
+# http:
+#   token: "${HELM_TOKEN}"
+#   callers: [{name: "agent:seer", token: "${SEER_HELM_TOKEN}"}]
+# sign_in: {issuer: "https://id.example.net", audience: ["<client id of Conn>"], roles: {house: [owners]}}
 
 roles:
   adam: [owners]
