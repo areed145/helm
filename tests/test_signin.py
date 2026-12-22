@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from collections.abc import Callable, Iterator
@@ -12,6 +13,7 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from jwt.algorithms import RSAAlgorithm
 from pydantic import ValidationError
@@ -22,6 +24,7 @@ from helm.config import Config
 from helm.db import Database
 from helm.mcp_server import agent_name, build_server
 from helm.service import HelmService
+from helm.signin import SignIn, SignInConfig, SignInError
 
 from .conftest import config
 
@@ -176,7 +179,10 @@ def test_a_token_that_proves_nothing_is_refused(client: Client, token: str) -> N
     assert client().get("/commands", headers=as_(token)).status_code == 401
 
 
-def test_a_provider_that_is_down_or_wrong_lets_nobody_in(client: Client, provider: Provider) -> None:
+def test_a_provider_that_is_down_or_wrong_lets_nobody_in(
+    client: Client, provider: Provider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("helm.signin.RETRY", 0)
     c = client()
     provider.down = True
     assert c.get("/commands", headers=as_(signed())).status_code == 503
@@ -190,6 +196,53 @@ def test_a_provider_that_is_down_or_wrong_lets_nobody_in(client: Client, provide
     reads = provider.reads
     assert c.get("/commands", headers=as_(signed(kid="nope"))).status_code == 401
     assert provider.reads == reads  # and made-up key ids don't make Helm ask again and again
+
+
+@pytest.mark.parametrize("doc", [[], {"issuer": ISSUER}, {"issuer": ISSUER, "jwks_uri": f"{ISSUER}/odd"}])
+def test_an_odd_provider_is_a_503(client: Client, doc: Any) -> None:
+    cfg = config(sign_in=SIGN_IN)
+    odd = httpx.MockTransport(lambda q: httpx.Response(200, json={"keys": ["x"]} if q.url.path == "/odd" else doc))
+    with TestClient(create_app(cfg, HelmService(cfg, Database("memory"), MemoryBus()), transport=odd)) as c:
+        assert c.get("/commands", headers=as_(signed())).status_code == 503
+
+
+async def test_a_known_key_never_waits_and_a_withdrawn_one_stops_counting(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider, slow = Provider(), asyncio.Event()
+
+    async def answer(request: httpx.Request) -> httpx.Response:
+        if provider.down:
+            await slow.wait()
+        return provider(request)
+
+    s = SignIn(SignInConfig.model_validate(SIGN_IN), httpx.MockTransport(answer))
+    assert (await s.person(signed())).name == "bea"
+    provider.down = True
+    monkeypatch.setattr("helm.signin.REFETCH", 0)
+    s._next = 0
+    stuck = asyncio.create_task(s.person(signed(kid="made-up")))
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert s._lock.locked()
+    assert (await asyncio.wait_for(s.person(signed()), 1)).name == "bea"
+    slow.set()
+    with pytest.raises(HTTPException):
+        await stuck
+    s._read = s._next = float("-inf")  # an hour on, still down: the keys it has go on working
+    assert (await s.person(signed())).name == "bea"
+    provider.down, s._next = False, 0
+    monkeypatch.setattr(s, "_fetch", lambda: asyncio.sleep(0, s._keys.clear()))
+    with pytest.raises(SignInError):
+        await s.person(signed())
+
+
+def test_an_unset_shared_token_is_an_error_not_an_open_door(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HELM_T", "s3")
+    assert config(http={"token": "${HELM_T}"}).http.token == "s3"
+    monkeypatch.delenv("HELM_T")
+    with pytest.raises(ValidationError, match="isn't set"):
+        config(http={"token": "${HELM_T}"})
+    with pytest.raises(ValidationError, match="needs a name"):
+        config(http={"callers": [{"name": " ", "token": "x"}]})
 
 
 def test_tokens_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:

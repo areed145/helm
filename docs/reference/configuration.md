@@ -9,7 +9,7 @@ store: "postgresql://helm@db/helm"      # or sqlite:///path
 relay: {enabled: true, kinds: [kinds/]}
 http:
   port: 8102
-  token: "..."                           # the shared token; it says nothing about who is calling
+  token: "${HELM_TOKEN}"                 # the shared token; it says nothing about who is calling
   callers:                               # services and agents, each with its own token
     - {name: "agent:seer", token: "${SEER_HELM_TOKEN}"}
     - {name: "service:conn", token: "${CONN_HELM_TOKEN}", may: []}   # reads only
@@ -60,7 +60,7 @@ lattice:                                 # asked which site a target is at, by t
 
 ## Secrets
 
-`${NAME}` in a caller's, an adapter's or `lattice`'s `token` reads the environment, so secrets stay out of the file.
+`${NAME}` in `http.token` reads the environment, and Helm won't start if it isn't set. `${NAME}` in a caller's, an adapter's or `lattice`'s `token` reads the environment, so secrets stay out of the file.
 
 | Variable | Sets |
 |---|---|

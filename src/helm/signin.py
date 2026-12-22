@@ -36,6 +36,8 @@ log = logging.getLogger("helm.signin")
 ALGORITHMS = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"]
 LEEWAY = 30  # seconds of clock difference allowed between the provider and this host
 REFETCH = 60  # seconds between two looks at the provider's keys for a key id nobody has seen
+RETRY = 5  # seconds to leave a provider alone after it failed to answer
+FRESH = 3600  # seconds after which the keys are read again, so one the provider withdrew stops counting
 
 
 class May(StrEnum):
@@ -49,13 +51,15 @@ class Caller(Model):
     """One caller with its own token. The name's prefix says what it is: ``agent:seer``, ``service:conn``, or a
     person's plain name."""
 
-    name: str = Field(min_length=1)
+    name: str
     token: str | None = Field(None, description="Its token, normally ${ENV_VAR}; a caller without one can't get in")
     may: list[May] | None = Field(None, description="Default: a person may request and decide, any other only request")
 
     @field_validator("name")
     @classmethod
     def _name(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("a caller needs a name")
         return v.strip()
 
     @field_validator("token")
@@ -128,7 +132,8 @@ class SignIn:
         self.cfg = cfg
         self._transport = transport
         self._keys: dict[str | None, jwt.PyJWK] = {}
-        self._tried = float("-inf")
+        self._read = self._next = float("-inf")
+        self._failed = False
         self._lock = asyncio.Lock()
 
     async def _fetch(self) -> None:
@@ -150,18 +155,27 @@ class SignIn:
         self._keys = keys
 
     async def _key(self, kid: str | None) -> jwt.PyJWK:
+        def known() -> jwt.PyJWK | None:
+            return self._keys.get(kid)
+
+        # A key already here never waits for a provider that is slow or down.
+        if (key := known()) and (self._lock.locked() or time.monotonic() - self._read < FRESH):
+            return key
         async with self._lock:
-            if kid not in self._keys and time.monotonic() - self._tried > REFETCH:
-                self._tried = time.monotonic()
+            now = time.monotonic()
+            if now >= self._next and (known() is None or now - self._read >= FRESH):
                 try:
                     await self._fetch()
-                except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
-                    self._tried = float("-inf")
+                    self._read = time.monotonic()
+                    self._next, self._failed = self._read + REFETCH, False
+                except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as e:
+                    self._next, self._failed = time.monotonic() + RETRY, True
                     log.warning("can't read the sign-in keys of %s: %s", self.cfg.issuer, e)
-                    raise HTTPException(503, f"can't check a sign-in: {self.cfg.issuer} did not give its keys") from e
-            if kid not in self._keys:
-                raise SignInError("it is signed with a key the provider doesn't have")
-            return self._keys[kid]
+        if key := known():
+            return key
+        if self._failed:
+            raise HTTPException(503, f"can't check a sign-in: {self.cfg.issuer} did not give its keys")
+        raise SignInError("it is signed with a key the provider doesn't have")
 
     async def person(self, token: str) -> Actor:
         try:
