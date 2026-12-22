@@ -293,10 +293,11 @@ class HelmService:
         carrying out a handover the next person accepted. ``owner`` is whose the caller thinks it is.
 
         Who asked for it stays on it: they still can't approve it, and neither can anyone who has had it since."""
+        to = to.strip()
         kind = ActorKind.of(by)
         if not by.strip() or kind is ActorKind.AGENT:
             raise CommandError(f"{by or 'nobody'} can't reassign a command: its owner can, or a service handing over their work")
-        if not to.strip() or ActorKind.of(to) is not ActorKind.PERSON:
+        if not to or ActorKind.of(to) is not ActorKind.PERSON:
             raise CommandError("a command is reassigned to a person")
         with self.db.transaction():
             cmd = self._pending(command_id)

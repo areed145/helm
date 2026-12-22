@@ -39,3 +39,6 @@ commands in it to the next person.
 `requested_by` never changes. The requester still can't approve the command after handing it over, and nor can anyone
 who has owned it since. Someone who already approved it can't become its owner. Each reassignment is in the audit log,
 under whoever made it, with who it went from and to.
+
+A reassignment names the next person, and Helm has no sign-in id for them. So for an owner it was reassigned to, the name
+decides who can cancel it and who can't approve it. Names have to be unique among the people who sign in.

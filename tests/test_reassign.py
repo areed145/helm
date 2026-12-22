@@ -34,7 +34,7 @@ async def test_the_next_owner_follows_it_and_the_audit_chain_holds(svc: HelmServ
 
 async def test_nobody_who_has_had_it_can_approve_it(svc: HelmService) -> None:
     cmd = await ask(svc, "adam")
-    await svc.reassign(cmd.id, "bea", "adam")
+    await svc.reassign(cmd.id, " bea ", "adam")
     await svc.reassign(cmd.id, "cal", "bea")
     with pytest.raises(CommandError, match="requester"):
         await svc.approve(cmd.id, "adam")
