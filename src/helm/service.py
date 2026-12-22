@@ -293,7 +293,7 @@ class HelmService:
         policy, reasons = await self._evaluate(cmd, at)
         if cmd.adapter:
             try:
-                await self.adapters[cmd.adapter].dry_run(cmd)
+                cmd.acts_on = (await self.adapters[cmd.adapter].dry_run(cmd)).get("acts_on")
             except AdapterError as e:
                 reasons.append(str(e))
         if policy:
@@ -309,7 +309,7 @@ class HelmService:
             cmd.reasons = reasons
             self._save(cmd, new=True)
             self._event(cmd, "requested", requested_by, eid=first, causation=causation, params=cmd.params, reason=reason,
-                        policy=cmd.policy)
+                        policy=cmd.policy, acts_on=cmd.acts_on)
             if reasons:
                 self._event(cmd, "blocked", "helm", reasons=reasons)
         if not reasons and cmd.approvals_needed == 0:
@@ -431,7 +431,7 @@ class HelmService:
             if reasons:
                 self._event(cmd, "blocked", "helm", causation=cause, reasons=reasons)
                 return cmd
-            started = self._event(cmd, "started", actor, causation=cause, adapter=cmd.adapter)
+            started = self._event(cmd, "started", actor, causation=cause, adapter=cmd.adapter, acts_on=cmd.acts_on)
         assert cmd.adapter is not None
         try:
             result = await self.adapters[cmd.adapter].execute(cmd)

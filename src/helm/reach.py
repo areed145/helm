@@ -26,7 +26,7 @@ from urllib.parse import quote
 
 import httpx
 
-from .adapters import _env
+from .adapters import NotKnown, _env
 from .bus import Bus
 from .models import Command
 from .settings import Model
@@ -87,16 +87,20 @@ class LatticeNames:
         async with httpx.AsyncClient(headers=headers, timeout=self.cfg.timeout, transport=self.transport) as http:
             base = f"{self.cfg.url.rstrip('/')}/api/ns/{self.cfg.namespace}"
             r = await http.get(f"{base}/entities/{quote(target, safe='')}")
-        if r.status_code == 404:
-            raise LookupError("Lattice doesn't know it")
-        r.raise_for_status()
-        got = r.json()
-        if got["id"] != target:  # merged: a policy that names the id it has now would not have been asked
-            raise LookupError(f"it is {got['id']} in Lattice now, so ask for that")
-        names = {str(v) for m in got["members"] for s, v in m["identifiers"] if s == scheme}
-        here = sorted(n.removeprefix(f"{site}/") for n in names if n.startswith(f"{site}/"))
-        if len(here) != 1:
-            raise LookupError(f"Lattice has {', '.join(here) or 'none'} for it at {site}")
+            if r.status_code == 404:
+                raise NotKnown("Lattice doesn't know it")
+            r.raise_for_status()
+            got = r.json()
+            if got["id"] != target:  # merged: a policy that names the id it has now would not have been asked
+                raise NotKnown(f"it is {got['id']} in Lattice now, so ask for that")
+            names = {str(v) for m in got["members"] for s, v in m["identifiers"] if s == scheme}
+            here = sorted(n.removeprefix(f"{site}/") for n in names if n.startswith(f"{site}/"))
+            if len(here) != 1:
+                raise NotKnown(f"Lattice has {', '.join(here) or 'none'} for it at {site}")
+            r = await http.get(f"{base}/lookup", params={"ref": f"{scheme}={site}/{here[0]}"})
+            r.raise_for_status()
+            if set(owners := r.json()["entities"]) != {target}:  # a policy for the one says nothing about the other
+                raise NotKnown(f"{here[0]} is {' and '.join(owners) or 'nothing'} in Lattice")
         return here[0]
 
 

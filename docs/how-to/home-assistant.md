@@ -29,14 +29,23 @@ adapters:
 lattice: {url: "http://lattice:8095", namespace: home, token: "${LATTICE_TOKEN}"}
 ```
 
-A target is refused when Lattice doesn't know it, has no entity for it at this house or more than one, or doesn't answer.
-So is an id that was merged into another: ask for the one it is now, which the reason names. Leave `site` out to allow
-only what `entities` maps.
+A target is refused when Lattice doesn't know it, doesn't answer, or can't name one entity for it at this house that is no
+other Lattice id's too. So is an id that was merged into another: ask for the one it is now, which the reason names. The
+entity is on the command as `acts_on`, for whoever approves it, and in the audit log. If it has changed by the time the
+command runs, the command fails without acting, and has to be asked for again.
+
+Leave `site` out to allow only what `entities` maps.
 
 !!! warning "What `site` opens up"
     Without it, the map limits what Helm can reach. With it, a policy such as `light.*` covers every light Lattice has at
-    the house, and whoever may write to Lattice decides which entity a target is. Put an approval on what matters by its
-    action, such as `lock.*`: a policy that names a `target` doesn't follow it when Lattice merges it into another id.
+    the house, and whoever may write to Lattice decides which entity a target is.
+
+    A policy that names a `target` doesn't follow it to a new id, which Lattice may give it when it is merged, or renamed
+    in Home Assistant. The next policy that fits its action then decides. So if one switch runs a pump and needs an
+    approval, put the approval on all of `switch.*`, or leave `site` out and map the switches that don't need one.
+
+With two houses on one Helm, give each its own adapter, and routes that name its `target`s: a route goes by target and
+action only, and an adapter refuses another house's devices.
 
 An action is `<domain>.<service>`, such as `light.turn_on` or `lock.unlock`, and becomes
 `POST /api/services/<domain>/<service>` with the mapped `entity_id` and the command's params. Params with

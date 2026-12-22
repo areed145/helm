@@ -68,6 +68,8 @@ class Command(BaseModel):
     case_id: str | None = None
     correlation: str | None = None
     adapter: str | None = None
+    # what the adapter found the target to be when this was asked for, such as a Home Assistant entity
+    acts_on: str | None = None
     policy: str | None = None
     approvals_needed: int = 0
     approvers: list[str] = Field(default_factory=list, description="Roles that may approve; empty means anyone else")

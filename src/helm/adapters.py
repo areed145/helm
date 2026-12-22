@@ -28,11 +28,16 @@ class AdapterError(RuntimeError):
     pass
 
 
+class NotKnown(Exception):
+    """A target that isn't one thing in the system an adapter talks to, and why."""
+
+
 class Adapter(Protocol):
     name: str
 
     async def dry_run(self, cmd: Command) -> dict[str, Any]:
-        """What ``execute`` would do, without doing it. Raise ``AdapterError`` if it could not."""
+        """What ``execute`` would do, without doing it. Raise ``AdapterError`` if it could not. With ``acts_on``, Helm
+        keeps what the target was found to be on the command, for ``execute`` to compare and for who approves it."""
         ...
 
     async def execute(self, cmd: Command) -> dict[str, Any]: ...
@@ -45,7 +50,7 @@ def _env(v: str) -> str:
 
 class EntityFinder(Protocol):
     async def name_of(self, target: str, scheme: str, site: str) -> str:
-        """What a system at ``site`` calls a target. Raise ``LookupError`` saying why when that isn't known for sure."""
+        """What a system at ``site`` calls a target. Raise ``NotKnown`` saying why when that isn't known for sure."""
         ...
 
 
@@ -94,15 +99,15 @@ class HomeAssistantAdapter:
         self.transport = transport
 
     async def _entity(self, target: str) -> str:
-        """The target's entity. Read again each time, since a device can be renamed or replaced: nothing is cached."""
+        """The target's entity, read again each time: nothing is cached."""
         if target in self.entities:
             return self.entities[target]
         if not self.site or self.finder is None:
             raise AdapterError(f"{target} has no Home Assistant entity in adapter {self.name!r}")
         try:
             entity = await self.finder.name_of(target, self.scheme, self.site)
-        except LookupError as e:
-            raise AdapterError(f"{target} has no Home Assistant entity: {e.args[0]}") from e
+        except NotKnown as e:
+            raise AdapterError(f"{target} has no one Home Assistant entity: {e}") from e
         except Exception as e:
             raise AdapterError(f"can't tell which Home Assistant entity {target} is: Lattice did not answer "
                                f"({type(e).__name__})") from e
@@ -116,11 +121,14 @@ class HomeAssistantAdapter:
             raise AdapterError(f"action {cmd.action!r} must be <domain>.<service>")
         if named := [k for k in _TARGETS if k in cmd.params]:
             raise AdapterError(f"a command acts on its target only, so its params can't have {', '.join(named)}")
-        return f"/api/services/{domain}/{service}", {"entity_id": await self._entity(cmd.target), **cmd.params}
+        entity = await self._entity(cmd.target)
+        if cmd.acts_on not in (None, entity):  # what was approved is not what it would act on
+            raise AdapterError(f"{cmd.target} was {cmd.acts_on} when this was asked for and is {entity} now, so ask again")
+        return f"/api/services/{domain}/{service}", {"entity_id": entity, **cmd.params}
 
     async def dry_run(self, cmd: Command) -> dict[str, Any]:
         path, body = await self._request(cmd)
-        return {"would": f"POST {self.url}{path}", "body": body}
+        return {"would": f"POST {self.url}{path}", "body": body, "acts_on": body["entity_id"]}
 
     async def execute(self, cmd: Command) -> dict[str, Any]:
         path, body = await self._request(cmd)
@@ -129,7 +137,7 @@ class HomeAssistantAdapter:
             r = await http.post(path, json=body)
         if r.status_code >= 400:
             raise AdapterError(f"Home Assistant answered {r.status_code}: {r.text[:300]}")
-        return {"status": r.status_code, "entity_id": body["entity_id"], "changed": r.json() if r.content else []}
+        return {"status": r.status_code, "changed": r.json() if r.content else []}
 
 
 def build_adapter(name: str, raw: dict[str, Any], finder: EntityFinder | None = None) -> Adapter:
