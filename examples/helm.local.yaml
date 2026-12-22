@@ -1,7 +1,7 @@
 # One node on a laptop, alone: no NATS, and the "log" adapter, so nothing in the house changes.
 site: local
 store: "sqlite:///helm.db"
-relay: {enabled: false, kinds: [examples/kinds]}
+relay: {enabled: false}
 http: {port: 8102}
 # To know who is calling (docs: how-to/sign-in):
 # http:

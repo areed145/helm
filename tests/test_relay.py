@@ -7,7 +7,7 @@ from pathlib import Path
 from relay import Relay
 
 from helm.bus import RelayBus
-from helm.db import Database
+from helm.db import Database, parse_time
 from helm.service import HelmService
 
 from .conftest import config
@@ -26,6 +26,8 @@ async def test_command_events_over_relay(tmp_path: Path) -> None:
                 envs = await r.replay("control.lake.>", limit=10)
             assert [e.kind for e in envs] == ["control.command.requested", "control.command.started",
                                               "control.command.succeeded"]
+            assert [e.time for e in envs] == [
+                parse_time(r["at"]) for r in svc.db.query("SELECT at FROM helm_events ORDER BY seq")]
             assert envs[0].entities == ["ent_PORCH"] and envs[0].correlation == "case_1"
         finally:
             await svc.stop()

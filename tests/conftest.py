@@ -3,9 +3,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from relay import Envelope
 
 from helm.adapters import LogAdapter
-from helm.bus import MemoryBus
+from helm.bus import MemoryBus, own_registry
 from helm.config import Config
 from helm.db import Database
 from helm.service import HelmService
@@ -25,6 +26,19 @@ def config(**kw: Any) -> Config:
                            "policies": POLICIES}
     raw.update(kw)
     return Config.model_validate(raw)
+
+
+@pytest.fixture(autouse=True)
+def kinds_fit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every event any test publishes has a kind in the file Helm ships, and fits its schema."""
+    registry, deliver = own_registry(), MemoryBus.deliver
+
+    async def checked(self: MemoryBus, env: Envelope) -> None:
+        if env.source.service == "helm":
+            registry.check(env)
+        await deliver(self, env)
+
+    monkeypatch.setattr(MemoryBus, "deliver", checked)
 
 
 @pytest.fixture
