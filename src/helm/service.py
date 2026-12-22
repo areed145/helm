@@ -218,9 +218,17 @@ class HelmService:
             return await self._run(cmd, "helm", first)
         return self.get(cmd.id)
 
+    def _hold(self, command_id: str) -> bool:
+        """Lock a command that is still pending until the transaction ends, so that another Helm on the same database
+        can't decide it meanwhile. False if it isn't pending."""
+        return bool(self.db.execute("UPDATE helm_commands SET state = state WHERE id = ? AND state = 'pending'",
+                                    (command_id,)))
+
     def _pending(self, command_id: str) -> Command:
+        """A command to decide on, held. Call it inside the transaction that saves the decision."""
+        held = self._hold(command_id)
         cmd = self.get(command_id)
-        if cmd.state is not CommandState.PENDING:
+        if not held:
             raise CommandError(f"command {command_id} is {cmd.state.value}")
         return cmd
 
@@ -279,17 +287,15 @@ class HelmService:
 
         The checks wait on others, and meanwhile the command can be approved once more, rejected, cancelled or expired.
         So whoever moves it out of ``pending`` first decides, and it reaches its adapter at most once."""
-        at = now()
-        _, reasons = await self._evaluate(cmd, at)
-        if cmd.expires and at > cmd.expires:
-            reasons.append("its approval window closed")
+        _, reasons = await self._evaluate(cmd, now())
         with self.db.transaction():
-            state = CommandState.BLOCKED if reasons else CommandState.RUNNING
-            if not self.db.execute("UPDATE helm_commands SET state = ? WHERE id = ? AND state = 'pending'",
-                                   (state.value, cmd.id)):
-                return self.get(cmd.id)
+            held = self._hold(cmd.id)
             cmd = self.get(cmd.id)  # with any approval that came in meanwhile
-            cmd.state, cmd.reasons = state, reasons
+            if not held:
+                return cmd
+            if cmd.expires and now() > cmd.expires:
+                reasons.append("its approval window closed")
+            cmd.state, cmd.reasons = CommandState.BLOCKED if reasons else CommandState.RUNNING, reasons
             self._save(cmd)
             if reasons:
                 self._event(cmd, "blocked", "helm", causation=cause, reasons=reasons)
@@ -317,6 +323,8 @@ class HelmService:
         with self.db.transaction():
             for r in self.db.query("SELECT id, expires FROM helm_commands WHERE state = 'pending' AND expires < ?",
                                    (iso(at),)):
+                if not self._hold(r["id"]):
+                    continue
                 cmd = self.get(r["id"])
                 cmd.state = CommandState.EXPIRED
                 self._save(cmd)

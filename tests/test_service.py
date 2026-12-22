@@ -95,6 +95,37 @@ async def test_a_command_runs_once_and_a_no_during_the_checks_wins(svc: HelmServ
     assert len(calls(svc)) == 1
 
 
+async def test_a_window_that_closes_during_the_checks_stops_the_command(
+    svc: HelmService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    c = await svc.request("ent_DOOR", "lock.unlock", requested_by="cal")
+    await svc.approve(c.id, "adam", roles=["owners"])
+    checks, started = svc.policies.checks, now()
+
+    async def slow(*a: Any) -> list[str]:
+        monkeypatch.setattr("helm.service.now", lambda: started + timedelta(hours=2))
+        return await checks(*a)
+
+    monkeypatch.setattr(svc.policies, "checks", slow)
+    out = await svc.approve(c.id, "bea", roles=["owners"])
+    assert out.state is CommandState.BLOCKED and "approval window closed" in out.reasons[0] and calls(svc) == []
+
+
+async def test_a_decision_on_a_command_another_helm_just_ran_is_refused(
+    svc: HelmService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    c = await svc.request("ent_DOOR", "lock.unlock", requested_by="cal")
+    await svc.approve(c.id, "adam", roles=["owners"])
+    stale = svc.get(c.id)
+    await svc.approve(c.id, "bea", roles=["owners"])
+    with monkeypatch.context() as m:
+        m.setattr(svc, "get", lambda _: stale.model_copy(deep=True))  # what a second process read just before
+        for no in (svc.approve(c.id, "dee", roles=["owners"]), svc.reject(c.id, "dee"), svc.cancel(c.id, "cal")):
+            with pytest.raises(CommandError):
+                await no
+    assert svc.get(c.id).state is CommandState.SUCCEEDED and len(calls(svc)) == 1
+
+
 async def test_blocked_by_limits_interlocks_rate_and_default_deny(svc: HelmService) -> None:
     hot = await svc.request("ent_T", "climate.set_temperature", {"temperature": 30}, requested_by="seer")
     assert hot.state is CommandState.BLOCKED and "above the limit 26" in hot.reasons[0]
