@@ -26,7 +26,8 @@ adapters:
 ```
 
 An action is `<domain>.<service>`, such as `light.turn_on` or `lock.unlock`, and becomes
-`POST /api/services/<domain>/<service>` with the mapped `entity_id` and the command's params.
+`POST /api/services/<domain>/<service>` with the mapped `entity_id` and the command's params. A command
+acts on its target only: params with an `entity_id`, `device_id`, `area_id`, `floor_id` or `label_id` are refused.
 
 ## 3. Route actions to it
 
