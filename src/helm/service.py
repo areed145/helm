@@ -23,7 +23,8 @@ from .db import Database, dumps, iso, loads, now, parse_time
 from .models import ActorKind, Approval, Command, CommandState, Owner
 from .policy import Policies, Policy
 from .reach import LatticeSites, SiteFinder
-from .settings import parse_duration
+from .settings import TOKEN, parse_duration
+from .setups import Plan, Running, Setup, SetupStore, Stored, merge, warnings
 
 log = logging.getLogger("helm.service")
 
@@ -53,18 +54,25 @@ def _same(name: str, name_id: str | None, other: str, other_id: str | None) -> b
 class HelmService:
     def __init__(self, cfg: Config, db: Database, bus: Bus, adapters: dict[str, Adapter] | None = None,
                  finder: SiteFinder | None = None) -> None:
-        self.cfg = cfg
+        self.file = self.cfg = cfg  # what the node's file says, and that with every site's setup added
         self.db = db
         self.bus = bus
         db.script(DDL)
         self.audit = AuditLog(db)
         self.outbox = Outbox(db, bus, domain="control")
-        self.policies = Policies(cfg.policies, bus, finder or (LatticeSites(cfg.lattice) if cfg.lattice else None))
+        self.finder = finder or (LatticeSites(cfg.lattice) if cfg.lattice else None)
         self.adapters: dict[str, Adapter] = adapters if adapters is not None else {
             name: build_adapter(name, raw) for name, raw in cfg.adapters.items()}
         for r in cfg.routes:
             if r.adapter not in self.adapters:
                 raise ValueError(f"route to unknown adapter {r.adapter!r}")
+        self.setups = SetupStore(db)
+        self.left_out: dict[str, str]  # a stored setup that no longer fits the file, and why
+        sound, self.left_out = self._sound(self.setups.rows())
+        self.policies: Policies
+        self._use(self._run_by(sound))
+        for site, why in self.left_out.items():
+            log.error("%s's setup is left out: %s", site, why)
         self._tasks: list[asyncio.Task[None]] = []
 
     # -- lifecycle -------------------------------------------------------------------------------------------
@@ -92,10 +100,81 @@ class HelmService:
         await self.outbox.stop()
         await self.bus.close()
 
+    def health(self) -> dict[str, Any]:
+        """Not ok when a site's setup is left out: its commands are refused, or go by another policy."""
+        out: dict[str, Any] = {"ok": not self.left_out, "site": self.cfg.site, "relay": self.bus.connected}
+        if self.left_out:
+            out["detail"] = "; ".join(f"{site}'s setup is left out: {why}" for site, why in self.left_out.items())
+        return out
+
     def info(self) -> dict[str, Any]:
         return {"site": self.cfg.site, "relay": self.cfg.relay.enabled, "connected": self.bus.connected,
                 "unsent_events": self.outbox.unsent(), "policies": [p.name for p in self.policies.policies],
-                "adapters": sorted(self.adapters), "audit": self.audit.verify()}
+                "adapters": sorted(self.adapters), "setups": [r["site"] for r in self.setups.rows()],
+                "audit": self.audit.verify()}
+
+    # -- what each site adds ---------------------------------------------------------------------------------
+    def _run_by(self, setups: dict[str, Setup]) -> Running:
+        return Running(merge(self.file, setups, list(self.adapters)), self.bus, self.finder)
+
+    def _use(self, run: Running) -> None:
+        self.cfg, self.policies = run.cfg, run.policies
+
+    def _sound(self, rows: list[dict[str, Any]]) -> tuple[dict[str, Setup], dict[str, str]]:
+        """The stored setups that fit the file and each other, and why each of the rest doesn't."""
+        out: dict[str, Setup] = {}
+        left: dict[str, str] = {}
+        for r in rows:
+            try:
+                setup = Setup.model_validate(r["body"])
+                self._run_by(out | {r["site"]: setup})
+                out[r["site"]] = setup
+            except ValueError as e:
+                left[r["site"]] = str(e)
+        return out, left
+
+    def setup(self, site: str) -> Stored:
+        for s in self.setups.all():
+            if s.site == site:
+                return s
+        raise LookupError(f"no setup for site {site!r}")
+
+    def set_up(self, site: str, setup: Setup, by: str, *, dry_run: bool = False) -> Plan:
+        """Put a site's setup to work, in place of the one it had. The same one again changes nothing. ``dry_run``
+        checks it against everything else here and says what it would do."""
+        if not TOKEN.match(site):
+            raise ValueError(f"site {site!r} must be lowercase letters, digits, '-' or '_'")
+        with self.db.transaction():
+            rows = self.setups.rows()
+            sound, left = self._sound([r for r in rows if r["site"] != site])
+            wanted = sound | {site: setup}
+            run = self._run_by({s: wanted[s] for s in dict.fromkeys([*(r["site"] for r in rows), site]) if s in wanted})
+            changed = loads(dumps(setup.stored())) != next((r["body"] for r in rows if r["site"] == site), None)
+            plan = Plan(site=site, changed=changed, names=setup.names(), warnings=warnings(run.cfg, setup))
+            if dry_run:
+                return plan
+            if changed:
+                self.setups.put(site, setup, by)
+                self._setup_event("changed", site, by, setup)
+        self.left_out = left
+        self._use(run)
+        return plan
+
+    def take_down(self, site: str, by: str) -> Stored:
+        """Take away everything a site added. What only its policies allowed is refused again."""
+        with self.db.transaction():
+            gone = self.setup(site)
+            sound, left = self._sound([r for r in self.setups.rows() if r["site"] != site])
+            run = self._run_by(sound)
+            self.setups.remove(site)
+            self._setup_event("removed", site, by, gone.setup)
+        self.left_out = left
+        self._use(run)
+        return gone
+
+    def _setup_event(self, what: str, site: str, by: str, setup: Setup) -> None:
+        self.audit.append(f"setup:{site}", by, f"setup_{what}", setup.stored())
+        self.outbox.record(f"setup.{what}", f"setup:{site}", {"site": site, "by": by, **setup.names()}, actor=by)
 
     # -- storage ---------------------------------------------------------------------------------------------
     def _save(self, cmd: Command, *, new: bool = False) -> None:

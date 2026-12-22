@@ -20,7 +20,8 @@ from .db import Database
 from .models import Command, CommandState
 from .node import make_bus, mount_basics
 from .service import CommandError, HelmService
-from .signin import Decider, Door, Reader, Requester
+from .setups import Setup, SetupError, Stored
+from .signin import Decider, Door, Installer, Reader, Requester
 
 
 class CommandIn(BaseModel):
@@ -66,6 +67,13 @@ async def call(fn: Callable[[], Awaitable[Command]]) -> dict[str, Any]:
         raise HTTPException(409, str(e)) from e
 
 
+def found(fn: Callable[[], Stored]) -> Stored:
+    try:
+        return fn()
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+
+
 def create_app(cfg: Config, service: HelmService | None = None, *, start: bool = True,
                transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
     svc = service or build_service(cfg)
@@ -84,7 +92,7 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
                   description="Control: approval-gated commands to equipment, with interlocks, limits and an audit log.")
     app.state.service = svc
     app.state.door = Door(cfg.http.token, cfg.http.callers, cfg.sign_in, svc.roles_of, transport)
-    mount_basics(app, lambda: {"ok": True, "site": cfg.site, "relay": svc.bus.connected})
+    mount_basics(app, svc.health)
 
     @app.get("/api/info")
     async def info(who: Reader) -> dict[str, Any]:
@@ -98,6 +106,30 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
     @app.get("/api/policies")
     async def policies(who: Reader) -> list[dict[str, Any]]:
         return [p.model_dump(mode="json") for p in svc.policies.policies]
+
+    @app.get("/api/setups", summary="What each site adds to this node")
+    async def setups(who: Reader) -> list[dict[str, Any]]:
+        return [s.model_dump(mode="json", exclude_unset=True) for s in svc.setups.all()]
+
+    @app.get("/api/setups/{site}", summary="What one site adds")
+    async def setup(who: Reader, site: str) -> dict[str, Any]:
+        return found(lambda: svc.setup(site)).model_dump(mode="json", exclude_unset=True)
+
+    @app.put("/api/setups/{site}", summary="Set a site up")
+    async def set_up(who: Installer, site: str, body: Setup, by: str | None = None, dry_run: bool = False) -> dict[str, Any]:
+        """The site's policies, routes and roles, in place of the ones it had, without a restart. They come after what
+        is here already, so they can't loosen it. The same setup again changes nothing; ``dry_run`` only checks it."""
+        try:
+            return svc.set_up(site, body, who.named(by, "by"), dry_run=dry_run).model_dump(mode="json")
+        except SetupError as e:
+            raise HTTPException(409, str(e)) from e
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from e
+
+    @app.delete("/api/setups/{site}", summary="Take a site's setup away")
+    async def take_down(who: Installer, site: str, by: str | None = None) -> dict[str, Any]:
+        name = who.named(by, "by")
+        return found(lambda: svc.take_down(site, name)).model_dump(mode="json", exclude_unset=True)
 
     @app.post("/commands/preview")
     async def preview(who: Requester, body: PreviewIn) -> dict[str, Any]:
