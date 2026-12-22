@@ -22,6 +22,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A new Home Assistant device needs no change to Helm's file (#23, areed145/relay#20). With `site` on a `homeassistant`
+  adapter, a target's entity is read from its `ha_entity` identifier in Lattice, and `entities` is only an override. A
+  target Lattice doesn't know, or has at another house, is refused. Without `site` nothing changes. A command's result
+  names the entity it acted on.
 - A site is set up over the API, without a restart (areed145/relay#115). `PUT /api/setups/{site}` takes its policies,
   routes and roles in the config file's own shape and replaces what it had; the same one again changes nothing, and
   `dry_run` only checks. A setup's policies come after what is already there, so they can't loosen it. It always takes

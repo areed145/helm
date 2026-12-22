@@ -22,7 +22,7 @@ from .config import Config
 from .db import Database, dumps, iso, loads, now, parse_time
 from .models import ActorKind, Approval, Command, CommandState, Owner
 from .policy import Policies, Policy
-from .reach import LatticeSites, SiteFinder
+from .reach import LatticeNames, LatticeSites, SiteFinder
 from .settings import TOKEN, parse_duration
 from .setups import Plan, Running, Setup, SetupStore, Stored, merge, warnings
 
@@ -61,8 +61,9 @@ class HelmService:
         self.audit = AuditLog(db)
         self.outbox = Outbox(db, bus, domain="control")
         self.finder = finder or (LatticeSites(cfg.lattice) if cfg.lattice else None)
+        names = LatticeNames(cfg.lattice) if cfg.lattice else None
         self.adapters: dict[str, Adapter] = adapters if adapters is not None else {
-            name: build_adapter(name, raw) for name, raw in cfg.adapters.items()}
+            name: build_adapter(name, raw, names) for name, raw in cfg.adapters.items()}
         for r in cfg.routes:
             if r.adapter not in self.adapters:
                 raise ValueError(f"route to unknown adapter {r.adapter!r}")
