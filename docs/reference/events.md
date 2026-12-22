@@ -20,6 +20,7 @@ was needed, else the last `approved`. `succeeded` and `failed` name `started`, a
 | `control.command.blocked` | Policy, a limit, an interlock or the rate limit refused it |
 | `control.command.approved` | One approval was added |
 | `control.command.rejected`, `.cancelled`, `.expired` | It ended without running |
+| `control.command.reassigned` | It has another owner (`from`, `to`), as when a shift is handed over (`handover_id`) |
 | `control.command.started` | Handed to its adapter |
 | `control.command.succeeded`, `.failed` | What the adapter reported |
 

@@ -46,6 +46,13 @@ class DecisionIn(BaseModel):
     note: str = ""
 
 
+class ReassignIn(BaseModel):
+    to: str = Field(description="The person whose it is from now")
+    by: str | None = Field(None, description="Needed unless the token says who is asking")
+    owner: str | None = Field(None, alias="from", description="Whose it should be now; 409 if it isn't")
+    handover_id: str | None = Field(None, description="The Dispatch handover this carries out")
+
+
 def build_service(cfg: Config) -> HelmService:
     return HelmService(cfg, Database(cfg.store), make_bus(cfg))
 
@@ -106,8 +113,8 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
 
     @app.get("/commands")
     async def commands(who: Reader, state: CommandState | None = None, target: str | None = None,
-                       limit: int = Query(100, ge=1, le=1000)) -> list[dict[str, Any]]:
-        return [c.model_dump(mode="json") for c in svc.commands(state, target, limit)]
+                       owner: str | None = None, limit: int = Query(100, ge=1, le=1000)) -> list[dict[str, Any]]:
+        return [c.model_dump(mode="json") for c in svc.commands(state, target, limit, owner)]
 
     @app.get("/commands/{command_id}")
     async def command(who: Reader, command_id: str) -> dict[str, Any]:
@@ -129,6 +136,13 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
     async def cancel(who: Requester, command_id: str, body: DecisionIn) -> dict[str, Any]:
         by = who.named(body.by, "by")
         return await call(lambda: svc.cancel(command_id, by, who.id))
+
+    @app.post("/commands/{command_id}/reassign")
+    async def reassign(who: Requester, command_id: str, body: ReassignIn) -> dict[str, Any]:
+        """Give a waiting command to someone else, as when a shift is handed over. Who asked for it doesn't change."""
+        by = who.named(body.by, "by")
+        return await call(lambda: svc.reassign(command_id, body.to, by, owner=body.owner, handover_id=body.handover_id,
+                                               by_id=who.id))
 
     @app.get("/audit")
     async def audit(who: Reader, command: str | None = None, limit: int = Query(200, ge=1, le=5000)) -> list[dict[str, Any]]:

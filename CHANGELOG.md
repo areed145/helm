@@ -13,6 +13,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A waiting command can be reassigned to another person (`POST /commands/{id}/reassign`), so it moves with a Dispatch handover (areed145/relay#50). Commands have an `owner`, who can cancel them, and `GET /commands?owner=` lists theirs. Who asked never changes, and nobody who has owned a command can approve it. It is audited and published as `control.command.reassigned`.
 - Helm knows who is calling. `http.callers` gives each agent and service its own token, and `sign_in` accepts a person's OpenID Connect sign-in, such as Pocket ID's, with roles from their groups. A verified caller can't act as anyone else, and `GET /api/me` says who Helm thinks is asking. Both are off by default (areed145/relay#35, areed145/relay#80).
 - The `site_reachable` interlock: a command to equipment at a site Relay's hub can't hear is blocked, at request and again before it runs. The target's site comes from Lattice (the new `lattice` config) or from the policy (areed145/relay#102).
 - The shared developer kit's work tracking: bug and gap issue forms, a pull request template that links its issue, a Triage workflow that keeps the `needs triage` label honest, a Drills workflow that runs the five drills in `relay/drill/` against each change, and a shorter "Working here" section in `CLAUDE.md`.

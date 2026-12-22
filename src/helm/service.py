@@ -20,7 +20,7 @@ from .audit import AuditLog
 from .bus import Bus, Outbox
 from .config import Config
 from .db import Database, dumps, iso, loads, now, parse_time
-from .models import ActorKind, Approval, Command, CommandState
+from .models import ActorKind, Approval, Command, CommandState, Owner
 from .policy import Policies, Policy
 from .reach import LatticeSites, SiteFinder
 from .settings import parse_duration
@@ -114,7 +114,8 @@ class HelmService:
             raise LookupError(f"no command {command_id!r}")
         return Command.model_validate(loads(r["body"]))
 
-    def commands(self, state: CommandState | None = None, target: str | None = None, limit: int = 100) -> list[Command]:
+    def commands(self, state: CommandState | None = None, target: str | None = None, limit: int = 100,
+                 owner: str | None = None) -> list[Command]:
         sql, args = "SELECT body FROM helm_commands WHERE 1=1", []
         if state:
             sql += " AND state = ?"
@@ -122,6 +123,9 @@ class HelmService:
         if target:
             sql += " AND target = ?"
             args.append(target)
+        if owner is not None:  # in the body only, so the limit is counted here
+            rows = self.db.query(sql + " ORDER BY created DESC", args)
+            return [c for r in rows if (c := Command.model_validate(loads(r["body"]))).owner == owner][:limit]
         rows = self.db.query(sql + " ORDER BY created DESC LIMIT ?", [*args, limit])
         return [Command.model_validate(loads(r["body"])) for r in rows]
 
@@ -243,13 +247,15 @@ class HelmService:
 
     async def approve(self, command_id: str, by: str, note: str = "", roles: list[str] | None = None,
                       by_id: str | None = None) -> Command:
-        """Add one approval, which only a person can give. The requester can't approve their own command, and nobody
-        can approve twice."""
+        """Add one approval, which only a person can give. The requester can't approve their own command, nor can anyone
+        it was reassigned to, and nobody can approve twice."""
         self._person(by, "approve")
         with self.db.transaction():
             cmd = self._pending(command_id)
             if _same(by, by_id, cmd.requested_by, cmd.requested_by_id):
                 raise CommandError("the requester can't approve their own command")
+            if any(_same(by, by_id, o.name, o.id) for o in cmd.owners):  # even one who has since handed it on
+                raise CommandError(f"{by} has had this command handed to them, so someone else has to approve it")
             if any(_same(by, by_id, a.by, a.by_id) for a in cmd.approvals):
                 raise CommandError(f"{by} already approved this command")
             have = roles if roles is not None else self.roles_of(by)
@@ -274,11 +280,41 @@ class HelmService:
     async def cancel(self, command_id: str, by: str, by_id: str | None = None) -> Command:
         with self.db.transaction():
             cmd = self._pending(command_id)
-            if not _same(by, by_id, cmd.requested_by, cmd.requested_by_id):
-                raise CommandError("only the requester can cancel a command")
+            if not _same(by, by_id, cmd.owner, cmd.owner_id):
+                raise CommandError(f"only its owner, {cmd.owner}, can cancel a command")
             cmd.state = CommandState.CANCELLED
             self._save(cmd)
             self._event(cmd, "cancelled", by)
+        return cmd
+
+    async def reassign(self, command_id: str, to: str, by: str, *, owner: str | None = None, handover_id: str | None = None,
+                       by_id: str | None = None) -> Command:
+        """Give a waiting command to someone else, who follows it from now and may cancel it. Its owner can, or a service
+        carrying out a handover the next person accepted. ``owner`` is whose the caller thinks it is.
+
+        Who asked for it stays on it: they still can't approve it, and neither can anyone who has had it since."""
+        kind = ActorKind.of(by)
+        if not by.strip() or kind is ActorKind.AGENT:
+            raise CommandError(f"{by or 'nobody'} can't reassign a command: its owner can, or a service handing over their work")
+        if not to.strip() or ActorKind.of(to) is not ActorKind.PERSON:
+            raise CommandError("a command is reassigned to a person")
+        with self.db.transaction():
+            cmd = self._pending(command_id)
+            if handover_id and cmd.owner == to and cmd.owners:
+                return cmd  # the same handover again: its answer was lost
+            if kind is ActorKind.PERSON and not _same(by, by_id, cmd.owner, cmd.owner_id):
+                raise CommandError(f"only its owner, {cmd.owner}, can reassign a command")
+            if owner is not None and owner != cmd.owner:
+                raise CommandError(f"command {command_id} is {cmd.owner}'s, not {owner}'s")
+            if to == cmd.owner:
+                raise CommandError(f"command {command_id} is {to}'s already")
+            if any(a.by == to for a in cmd.approvals):
+                raise CommandError(f"{to} approved this command, so it can't be theirs too")
+            before, cmd.owner, cmd.owner_id = cmd.owner, to, None  # a sign-in's id isn't known until they sign in here
+            cmd.owners.append(Owner(name=to, at=now()))
+            self._save(cmd)
+            detail = {"from": before, "to": to} | ({"handover_id": handover_id} if handover_id else {})
+            self._event(cmd, "reassigned", by, **detail)
         return cmd
 
     async def _run(self, cmd: Command, actor: str, cause: str) -> Command:
