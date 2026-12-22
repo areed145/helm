@@ -22,7 +22,7 @@ from .config import Config
 from .db import Database, dumps, iso, loads, now, parse_time
 from .models import ActorKind, Approval, Command, CommandState, Owner
 from .policy import Policies, Policy
-from .reach import LatticeSites, SiteFinder
+from .reach import LatticeNames, LatticeSites, SiteFinder
 from .settings import TOKEN, parse_duration
 from .setups import Plan, Running, Setup, SetupStore, Stored, merge, warnings
 
@@ -61,8 +61,9 @@ class HelmService:
         self.audit = AuditLog(db)
         self.outbox = Outbox(db, bus, domain="control")
         self.finder = finder or (LatticeSites(cfg.lattice) if cfg.lattice else None)
+        names = LatticeNames(cfg.lattice) if cfg.lattice else None
         self.adapters: dict[str, Adapter] = adapters if adapters is not None else {
-            name: build_adapter(name, raw) for name, raw in cfg.adapters.items()}
+            name: build_adapter(name, raw, names) for name, raw in cfg.adapters.items()}
         for r in cfg.routes:
             if r.adapter not in self.adapters:
                 raise ValueError(f"route to unknown adapter {r.adapter!r}")
@@ -292,7 +293,8 @@ class HelmService:
         policy, reasons = await self._evaluate(cmd, at)
         if cmd.adapter:
             try:
-                await self.adapters[cmd.adapter].dry_run(cmd)
+                found = (await self.adapters[cmd.adapter].dry_run(cmd) or {}).get("acts_on")
+                cmd.acts_on = None if found is None else str(found)
             except AdapterError as e:
                 reasons.append(str(e))
         if policy:
@@ -308,7 +310,7 @@ class HelmService:
             cmd.reasons = reasons
             self._save(cmd, new=True)
             self._event(cmd, "requested", requested_by, eid=first, causation=causation, params=cmd.params, reason=reason,
-                        policy=cmd.policy)
+                        policy=cmd.policy, acts_on=cmd.acts_on)
             if reasons:
                 self._event(cmd, "blocked", "helm", reasons=reasons)
         if not reasons and cmd.approvals_needed == 0:
@@ -430,7 +432,7 @@ class HelmService:
             if reasons:
                 self._event(cmd, "blocked", "helm", causation=cause, reasons=reasons)
                 return cmd
-            started = self._event(cmd, "started", actor, causation=cause, adapter=cmd.adapter)
+            started = self._event(cmd, "started", actor, causation=cause, adapter=cmd.adapter, acts_on=cmd.acts_on)
         assert cmd.adapter is not None
         try:
             result = await self.adapters[cmd.adapter].execute(cmd)

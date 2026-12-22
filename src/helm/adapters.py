@@ -6,7 +6,8 @@ as OPC UA writes through a DMZ broker, are planned plug-ins.
 
     adapters:
       lake-ha: {type: homeassistant, url: "http://homeassistant.local:8123", token: "${LAKE_HA_TOKEN}",
-                entities: {ent_01JPORCH: light.porch, ent_01JFRONTLOCK: lock.front_door}}
+                site: lake,                                   # each target's entity is read from Lattice
+                entities: {ent_01JFRONTLOCK: lock.front_door}}  # or named here, which wins
     routes:
       - {match: {action: "light.*"}, adapter: lake-ha}
 """
@@ -27,11 +28,16 @@ class AdapterError(RuntimeError):
     pass
 
 
+class NotKnown(Exception):
+    """A target that isn't one thing in the system an adapter talks to, and why."""
+
+
 class Adapter(Protocol):
     name: str
 
     async def dry_run(self, cmd: Command) -> dict[str, Any]:
-        """What ``execute`` would do, without doing it. Raise ``AdapterError`` if it could not."""
+        """What ``execute`` would do, without doing it. Raise ``AdapterError`` if it could not. With ``acts_on``, Helm
+        keeps what the target was found to be on the command, for ``execute`` to compare and for who approves it."""
         ...
 
     async def execute(self, cmd: Command) -> dict[str, Any]: ...
@@ -40,6 +46,12 @@ class Adapter(Protocol):
 def _env(v: str) -> str:
     """``${NAME}`` reads the environment, so secrets stay out of config files."""
     return os.environ.get(v[2:-1], "") if v.startswith("${") and v.endswith("}") else v
+
+
+class EntityFinder(Protocol):
+    async def name_of(self, target: str, scheme: str, site: str) -> str:
+        """What a system at ``site`` calls a target. Raise ``NotKnown`` saying why when that isn't known for sure."""
+        ...
 
 
 class LogAdapter:
@@ -59,6 +71,7 @@ class LogAdapter:
 
 
 _NAME = re.compile(r"[a-z0-9_]+")
+_ENTITY = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
 # what Home Assistant takes in a service call as the things to act on
 _TARGETS = ("entity_id", "device_id", "area_id", "floor_id", "label_id")
 
@@ -66,35 +79,63 @@ _TARGETS = ("entity_id", "device_id", "area_id", "floor_id", "label_id")
 class HomeAssistantAdapter:
     """Calls ``POST /api/services/<domain>/<service>`` on Home Assistant. ``action`` is ``<domain>.<service>``.
 
-    ``entities`` maps Lattice ids to Home Assistant entity ids; a target that isn't mapped is refused. So are params that
-    say what to act on: policies, approvals and the audit log go by the command's target.
+    ``entities`` maps Lattice ids to Home Assistant entity ids. With ``site``, a target that isn't there is looked up in
+    Lattice: its ``ha_entity`` identifier is ``<site>/<entity id>``, so a house's adapter never acts on another house's
+    device. A target with no entity is refused. So are params that say what to act on: policies, approvals and the audit
+    log go by the command's target.
     """
 
-    def __init__(self, name: str, url: str, token: str, entities: dict[str, str], timeout: float = 10.0,
-                 transport: httpx.AsyncBaseTransport | None = None) -> None:
+    def __init__(self, name: str, url: str, token: str, entities: dict[str, str] | None = None, timeout: float = 10.0,
+                 transport: httpx.AsyncBaseTransport | None = None, site: str | None = None, scheme: str = "ha_entity",
+                 finder: EntityFinder | None = None) -> None:
+        if site and finder is None:
+            raise ValueError(f"adapter {name!r} has a site, so it needs lattice in the config to find its entities")
         self.name = name
         self.url = url.rstrip("/")
         self.token = _env(token)
-        self.entities = entities
+        self.entities = entities or {}
+        self.site, self.scheme, self.finder = site, scheme, finder
         self.timeout = timeout
         self.transport = transport
 
-    def _request(self, cmd: Command) -> tuple[str, dict[str, Any]]:
-        if cmd.target not in self.entities:
-            raise AdapterError(f"{cmd.target} has no Home Assistant entity in adapter {self.name!r}")
+    async def _entity(self, target: str) -> str:
+        """The target's entity, read again each time: nothing is cached."""
+        if target in self.entities:
+            return self.entities[target]
+        if not self.site or self.finder is None:
+            raise AdapterError(f"{target} has no Home Assistant entity in adapter {self.name!r}")
+        try:
+            entity = await self.finder.name_of(target, self.scheme, self.site)
+        except NotKnown as e:
+            raise AdapterError(f"{target} has no one Home Assistant entity: {e}") from e
+        except Exception as e:
+            raise AdapterError(f"can't tell which Home Assistant entity {target} is: Lattice did not answer "
+                               f"({type(e).__name__})") from e
+        if not _ENTITY.fullmatch(entity):  # Home Assistant takes ``all`` and lists too, which are more than the target
+            raise AdapterError(f"{target}'s Home Assistant entity in Lattice isn't one entity id: {entity!r}")
+        if known := [t for t, e in self.entities.items() if e == entity]:  # a policy may name only that one
+            raise AdapterError(f"{entity} is {known[0]} in adapter {self.name!r}, so ask for that")
+        return entity
+
+    async def _request(self, cmd: Command) -> tuple[str, dict[str, Any]]:
         domain, _, service = cmd.action.partition(".")
         if not _NAME.fullmatch(domain) or not _NAME.fullmatch(service):  # it goes into the URL: a ``/`` would lead elsewhere
             raise AdapterError(f"action {cmd.action!r} must be <domain>.<service>")
         if named := [k for k in _TARGETS if k in cmd.params]:
             raise AdapterError(f"a command acts on its target only, so its params can't have {', '.join(named)}")
-        return f"/api/services/{domain}/{service}", {"entity_id": self.entities[cmd.target], **cmd.params}
+        entity = await self._entity(cmd.target)
+        if cmd.acts_on not in (None, entity):  # what was approved is not what it would act on
+            raise AdapterError(f"{cmd.target} was {cmd.acts_on} when this was asked for and is {entity} now, so ask again")
+        return f"/api/services/{domain}/{service}", {"entity_id": entity, **cmd.params}
 
     async def dry_run(self, cmd: Command) -> dict[str, Any]:
-        path, body = self._request(cmd)
-        return {"would": f"POST {self.url}{path}", "body": body}
+        path, body = await self._request(cmd)
+        return {"would": f"POST {self.url}{path}", "body": body, "acts_on": body["entity_id"]}
 
     async def execute(self, cmd: Command) -> dict[str, Any]:
-        path, body = self._request(cmd)
+        if cmd.acts_on is None and cmd.target not in self.entities:  # asked for before this adapter looked entities up
+            raise AdapterError(f"what {cmd.target} was when this was asked for isn't known, so ask again")
+        path, body = await self._request(cmd)
         async with httpx.AsyncClient(base_url=self.url, timeout=self.timeout, transport=self.transport,
                                      headers={"Authorization": f"Bearer {self.token}"}) as http:
             r = await http.post(path, json=body)
@@ -103,13 +144,13 @@ class HomeAssistantAdapter:
         return {"status": r.status_code, "changed": r.json() if r.content else []}
 
 
-def build_adapter(name: str, raw: dict[str, Any]) -> Adapter:
+def build_adapter(name: str, raw: dict[str, Any], finder: EntityFinder | None = None) -> Adapter:
     opts = {k: v for k, v in raw.items() if k != "type"}
     kind = raw.get("type", "log")
     if kind == "log":
         return LogAdapter(name)
     if kind == "homeassistant":
-        return HomeAssistantAdapter(name, **opts)
+        return HomeAssistantAdapter(name, finder=finder, **opts)
     cls = load("helm.adapters", kind)
     adapter: Adapter = cls(name, **opts)
     return adapter

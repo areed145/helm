@@ -13,7 +13,9 @@ export LAKE_HA_TOKEN=...
 
 ## 2. Add the adapter
 
-Map each Lattice id Helm will act on to its Home Assistant entity. A target with no mapping is refused.
+Name the house with `site`, and tell Helm where Lattice is. Helm then reads each target's entity from Lattice, where its
+`ha_entity` identifier is `<site>/<entity id>`, such as `lake/light.porch`. A device added to Lattice can be commanded
+with no change here, wherever a policy allows it.
 
 ```yaml
 adapters:
@@ -21,9 +23,29 @@ adapters:
     type: homeassistant
     url: "http://homeassistant.local:8123"
     token: "${LAKE_HA_TOKEN}"
-    entities: {ent_01JPORCH: light.porch, ent_01JFRONTDOOR: lock.front_door}
+    site: lake
+    # entities: {lt-01jporch: light.porch}     # a target named here isn't looked up
   dry: {type: log}
+lattice: {url: "http://lattice:8095", namespace: home, token: "${LATTICE_TOKEN}"}
 ```
+
+A target is refused when Lattice doesn't know it, doesn't answer, or can't name one entity for it at this house that is no
+other Lattice id's too, there or in `entities`. So is an id that was merged into another: ask for the one it is now, which the reason names. The
+entity is on the command as `acts_on`, for whoever approves it, and in the audit log. If it has changed by the time the
+command runs, the command fails without acting, and has to be asked for again.
+
+Leave `site` out to allow only what `entities` maps.
+
+!!! warning "What `site` opens up"
+    Without it, the map limits what Helm can reach. With it, a policy such as `light.*` covers every light Lattice has at
+    the house, and whoever may write to Lattice decides which entity a target is.
+
+    A policy that names a `target` doesn't follow it to a new id, which Lattice may give it when it is merged, or renamed
+    in Home Assistant. The next policy that fits its action then decides. So if one switch runs a pump and needs an
+    approval, put the approval on all of `switch.*`, or leave `site` out and map the switches that don't need one.
+
+With two houses on one Helm, give each its own adapter, and routes that name its `target`s: a route goes by target and
+action only, and an adapter refuses another house's devices.
 
 An action is `<domain>.<service>`, such as `light.turn_on` or `lock.unlock`, and becomes
 `POST /api/services/<domain>/<service>` with the mapped `entity_id` and the command's params. Params with
@@ -63,7 +85,7 @@ policies:
 ## 5. Preview, then run
 
 ```bash
-helm -c helm.yaml preview ent_01JPORCH light.turn_on       # the policy, any reasons, and what would be sent
+helm -c helm.yaml preview lt-01jporch light.turn_on       # the policy, any reasons, and what would be sent
 helm -c helm.yaml serve
 ```
 

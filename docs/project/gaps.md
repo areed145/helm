@@ -12,8 +12,6 @@ What Helm doesn't cover yet, and the questions still open. Gaps that span pieces
   body. Approvals should come from a verified sign-in ([relay#35](https://github.com/areed145/relay/issues/35)).
 - **No interlock sees equipment state.** `window`, `lockout` and `site_reachable` know the time, a flag and whether the site is heard, not whether the door is
   open ([relay#21](https://github.com/areed145/relay/issues/21)).
-- **Targets are mapped by hand.** Each adapter has its own Lattice id to entity map
-  ([relay#20](https://github.com/areed145/relay/issues/20)).
 - **Nobody is told a command is waiting.** A pending command shows in Conn, but nothing pages the approver
   ([relay#36](https://github.com/areed145/relay/issues/36)).
 - **Not running anywhere.** Home Assistant has only been tested against a fake server

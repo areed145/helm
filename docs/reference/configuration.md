@@ -23,12 +23,13 @@ sign_in:                                 # optional: people sign in, see below
 sweep: 30s                               # how often unapproved commands are expired
 
 adapters:                                # name -> adapter; see Adapters
-  lake-ha: {type: homeassistant, url: "http://homeassistant.local:8123", token: "${LAKE_HA_TOKEN}", entities: {...}}
+  lake-ha: {type: homeassistant, url: "http://homeassistant.local:8123", token: "${LAKE_HA_TOKEN}", site: lake}
 routes:                                  # first match picks the adapter
   - {match: {action: "light.*"}, adapter: lake-ha}
 policies:                                # first match decides; see Policies
   - {name: lights, match: {action: "light.*"}}
-lattice:                                 # asked which site a target is at, by the site_reachable interlock
+lattice:                                 # asked which site a target is at, by the site_reachable interlock, and by a
+                                         # homeassistant adapter with a site, which entity a target is
   url: "http://lattice:8095"
   namespace: home
   scheme: ha_site                        # the identifier that names a site entity with Relay's site name (default: site)

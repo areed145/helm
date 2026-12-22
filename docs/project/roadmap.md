@@ -19,9 +19,9 @@ labeled `helm`. The [Ops OS roadmap](https://areed145.github.io/relay/ops-os/roa
 ## Next steps
 
 1. **Home first** ([relay#19](https://github.com/areed145/relay/issues/19)): the `homeassistant` adapter at the lake
-   house with a few lights, then a lock behind an approval. Map entities by hand in config for now.
+   house with a few lights, then a lock behind an approval.
 2. **Entity mapping from Lattice** ([relay#20](https://github.com/areed145/relay/issues/20)): look up the Home
-   Assistant entity for a Lattice id instead of a fixed map, the way Relay's bridges resolve ids.
+   Assistant entity for a Lattice id instead of a fixed map. Built.
 3. **A state interlock** ([relay#21](https://github.com/areed145/relay/issues/21)) that reads current equipment state
    from Relay (the door is open, the pump is running).
 4. **Requests over Relay** ([relay#22](https://github.com/areed145/relay/issues/22)): serve

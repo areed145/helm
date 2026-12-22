@@ -51,7 +51,8 @@ To change the site, send the whole setup again: it replaces the old one, so what
   the same people at both.
 - **A waiting command** keeps the approvals it was asked with. Its limits and interlocks are checked against the new
   policies before it runs, and it is blocked if none allows it anymore.
-- **Adapters stay in the file.** They hold the addresses and secrets of equipment.
+- **Adapters stay in the file.** They hold the addresses and secrets of equipment. The devices needn't: with `site`, a
+  [Home Assistant adapter](home-assistant.md#2-add-the-adapter) reads each one's entity from Lattice.
 
 If a later change to the config file takes a name that a stored setup uses, the file wins. Helm starts without that
 setup, and `/healthz` says `"ok": false` and why.

@@ -10,6 +10,8 @@ It has two async methods, each taking the `Command` and returning a dict that go
 
 - `dry_run(cmd)`: what `execute` would do, **with no side effects**. Raise `AdapterError` when the command can't be
   carried out (an unknown target, an action the equipment doesn't have); Helm then blocks it before anyone approves.
+  If a target's name in the equipment can change, return it as `acts_on`, a string: Helm keeps it on the command, so whoever approves
+  sees it and `execute` can refuse when `cmd.acts_on` isn't what the target is now.
 - `execute(cmd)`: do it. Raise `AdapterError` if the equipment refuses; the command ends `failed`, and Helm never
   retries it on its own.
 
