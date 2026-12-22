@@ -6,14 +6,14 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class CommandState(StrEnum):
     PENDING = "pending"        # waiting for approvals
     BLOCKED = "blocked"        # refused by policy, a limit or an interlock; never ran
     REJECTED = "rejected"      # an approver said no
-    CANCELLED = "cancelled"    # the requester withdrew it
+    CANCELLED = "cancelled"    # its owner withdrew it
     EXPIRED = "expired"        # nobody approved it in time
     RUNNING = "running"        # sent to its adapter
     SUCCEEDED = "succeeded"
@@ -46,6 +46,14 @@ class Approval(BaseModel):
     note: str = ""
 
 
+class Owner(BaseModel):
+    """Someone a waiting command was given to after it was asked for, such as the next shift."""
+
+    name: str
+    id: str | None = Field(None, description="The sign-in provider's id for them, when known")
+    at: datetime
+
+
 class Command(BaseModel):
     id: str
     target: str = Field(description="The Lattice entity id the command acts on")
@@ -53,6 +61,9 @@ class Command(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
     requested_by: str
     requested_by_id: str | None = Field(None, description="The sign-in provider's id for a person who signed in")
+    owner: str = Field("", description="Whose it is to follow and cancel: who asked, until it is reassigned")
+    owner_id: str | None = None
+    owners: list[Owner] = Field(default_factory=list, description="Everyone it was reassigned to, oldest first")
     reason: str = ""
     case_id: str | None = None
     correlation: str | None = None
@@ -67,3 +78,10 @@ class Command(BaseModel):
     created: datetime
     updated: datetime
     expires: datetime | None = None
+
+    @model_validator(mode="after")
+    def _owned(self) -> Command:
+        """Whoever asked for a command owns it until it is reassigned, also one stored before commands had owners."""
+        if not self.owner:
+            self.owner, self.owner_id = self.requested_by, self.requested_by_id
+        return self

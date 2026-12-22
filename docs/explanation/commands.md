@@ -11,7 +11,7 @@ Dispatch `case_id` and a `correlation` id that ties it to the alert and case tha
 | `pending` | Allowed so far, waiting for approvals |
 | `blocked` | Refused by policy, a limit, an interlock or the rate limit; never ran |
 | `rejected` | An approver said no |
-| `cancelled` | The requester withdrew it |
+| `cancelled` | Its owner withdrew it |
 | `expired` | Nobody approved it within its policy's `expires` window |
 | `running` | Handed to its adapter |
 | `succeeded`, `failed` | What the adapter reported. Helm never retries on its own. |
@@ -28,3 +28,17 @@ end of its window during those checks still stops it, and it is handed to its ad
 Agents get no approve tool over MCP, and Helm refuses an agent's or a service's approval over HTTP too: approving is
 for people. With [sign-in](../how-to/sign-in.md), "the requester" and "distinct people" rest on who signed in, not on a
 name in the request, and hold even if a person's name changes in between.
+
+## Whose it is
+
+A command has an **owner**: the person who follows it, and the only one who can cancel it. That is whoever asked for it,
+until it is reassigned. Its owner can give it to someone else, and so can a service: when a
+[Dispatch handover](https://areed145.github.io/dispatch/explanation/handover/) is accepted, Dispatch reassigns the
+commands in it to the next person.
+
+`requested_by` never changes. The requester still can't approve the command after handing it over, and nor can anyone
+who has owned it since. Someone who already approved it can't become its owner. Each reassignment is in the audit log,
+under whoever made it, with who it went from and to.
+
+A reassignment names the next person, and Helm has no sign-in id for them. So for an owner it was reassigned to, the name
+decides who can cancel it and who can't approve it. Names have to be unique among the people who sign in.
