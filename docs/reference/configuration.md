@@ -77,3 +77,5 @@ lattice:                                 # asked which site a target is at, by t
 | `HELM_URL` | The Helm that `helm` with no command opens |
 | `HELM_NATS_URL` | `nats.servers`, and turns `relay.enabled` on |
 | `HELM_NATS_USER`, `HELM_NATS_PASSWORD`, `HELM_NATS_CREDS` | NATS credentials |
+
+An empty `HELM_TOKEN` is the same as an unset one: it never turns off the token the file asks for. To run without a token, leave `http.token` out of the file.
