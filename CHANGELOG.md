@@ -7,7 +7,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- A command to Home Assistant acts on its target only (#25). Params with an `entity_id`, `device_id`, `area_id`,
+- A command to Home Assistant can't be pointed away from its target or action (#25). Params with an `entity_id`, `device_id`, `area_id`,
   `floor_id` or `label_id` replaced the target or added to it, and an action with a `/` led to another service, so a
   command could act on something its policy, approval and audit row didn't name. Both are refused now.
 - Helm says when its events are refused (#22). Its own kinds ship in the package (`src/helm/kinds/control.yaml`, moved

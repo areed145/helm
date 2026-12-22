@@ -26,8 +26,12 @@ adapters:
 ```
 
 An action is `<domain>.<service>`, such as `light.turn_on` or `lock.unlock`, and becomes
-`POST /api/services/<domain>/<service>` with the mapped `entity_id` and the command's params. A command
-acts on its target only: params with an `entity_id`, `device_id`, `area_id`, `floor_id` or `label_id` are refused.
+`POST /api/services/<domain>/<service>` with the mapped `entity_id` and the command's params. Params with
+an `entity_id`, `device_id`, `area_id`, `floor_id` or `label_id` are refused, since they would change what it acts on.
+
+Some services take other things to act on in params of their own, such as `camera.play_stream`'s `media_player`, and a
+script does whatever its variables tell it. Helm doesn't know those ([#27](https://github.com/areed145/helm/issues/27)),
+so put an approval on them, or leave them without a policy.
 
 ## 3. Route actions to it
 
