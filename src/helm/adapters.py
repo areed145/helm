@@ -113,6 +113,8 @@ class HomeAssistantAdapter:
                                f"({type(e).__name__})") from e
         if not _ENTITY.fullmatch(entity):  # Home Assistant takes ``all`` and lists too, which are more than the target
             raise AdapterError(f"{target}'s Home Assistant entity in Lattice isn't one entity id: {entity!r}")
+        if known := [t for t, e in self.entities.items() if e == entity]:  # a policy may name only that one
+            raise AdapterError(f"{entity} is {known[0]} in adapter {self.name!r}, so ask for that")
         return entity
 
     async def _request(self, cmd: Command) -> tuple[str, dict[str, Any]]:
@@ -131,6 +133,8 @@ class HomeAssistantAdapter:
         return {"would": f"POST {self.url}{path}", "body": body, "acts_on": body["entity_id"]}
 
     async def execute(self, cmd: Command) -> dict[str, Any]:
+        if cmd.acts_on is None and cmd.target not in self.entities:  # asked for before this adapter looked entities up
+            raise AdapterError(f"what {cmd.target} was when this was asked for isn't known, so ask again")
         path, body = await self._request(cmd)
         async with httpx.AsyncClient(base_url=self.url, timeout=self.timeout, transport=self.transport,
                                      headers={"Authorization": f"Bearer {self.token}"}) as http:

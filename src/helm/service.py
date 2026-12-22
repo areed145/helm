@@ -293,7 +293,8 @@ class HelmService:
         policy, reasons = await self._evaluate(cmd, at)
         if cmd.adapter:
             try:
-                cmd.acts_on = (await self.adapters[cmd.adapter].dry_run(cmd)).get("acts_on")
+                found = (await self.adapters[cmd.adapter].dry_run(cmd) or {}).get("acts_on")
+                cmd.acts_on = None if found is None else str(found)
             except AdapterError as e:
                 reasons.append(str(e))
         if policy:

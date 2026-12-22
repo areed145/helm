@@ -8,7 +8,7 @@ from typing import Any
 import httpx
 import pytest
 
-from helm.adapters import HomeAssistantAdapter
+from helm.adapters import HomeAssistantAdapter, LogAdapter
 from helm.bus import MemoryBus
 from helm.db import Database
 from helm.models import Command, CommandState
@@ -99,6 +99,32 @@ async def test_a_target_that_isnt_one_entity_of_this_house_is_refused(
     got = await on(svc, target)
     assert got.state is CommandState.BLOCKED and why in got.reasons[0]
     assert house.sent == []
+
+
+async def test_an_entity_in_the_map_has_only_that_target(svc: HelmService, house: House) -> None:
+    house.names["lt-lamp-again"] = [["ha_entity", "lake/light.lamp"]]
+    got = await on(svc, "lt-lamp-again")
+    assert got.state is CommandState.BLOCKED and "light.lamp is lt-lamp in adapter 'lake-ha', so ask for that" in got.reasons[0]
+
+
+async def test_a_command_that_waited_through_the_change_to_site_is_asked_for_again(svc: HelmService, house: House) -> None:
+    asked = await svc.request("lt-door", "lock.unlock", requested_by="cal")
+    asked.acts_on = None  # as a Helm from before kept it
+    svc._save(asked)
+    await svc.approve(asked.id, "adam")
+    got = await svc.approve(asked.id, "bea")
+    assert got.state is CommandState.FAILED and "ask again" in got.reasons[0] and house.sent == []
+
+
+@pytest.mark.parametrize(("said", "kept"), [(None, None), ({}, None), ({"acts_on": 7}, "7"), ({"acts_on": "n1"}, "n1")])
+async def test_what_a_plug_in_says_it_acts_on_is_kept_as_text(said: Any, kept: str | None) -> None:
+    class PlugIn(LogAdapter):
+        async def dry_run(self, cmd: Command) -> dict[str, Any]:
+            return said  # type: ignore[no-any-return]
+
+    svc = HelmService(config(), Database("memory"), MemoryBus("helm", "lake"), adapters={"house": PlugIn("house")})
+    done = await on(svc, "lt-x")
+    assert done.state is CommandState.SUCCEEDED and svc.get(done.id).acts_on == kept
 
 
 async def test_the_map_in_the_file_wins_and_needs_no_lattice(svc: HelmService, house: House) -> None:

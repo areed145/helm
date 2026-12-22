@@ -30,7 +30,7 @@ lattice: {url: "http://lattice:8095", namespace: home, token: "${LATTICE_TOKEN}"
 ```
 
 A target is refused when Lattice doesn't know it, doesn't answer, or can't name one entity for it at this house that is no
-other Lattice id's too. So is an id that was merged into another: ask for the one it is now, which the reason names. The
+other Lattice id's too, there or in `entities`. So is an id that was merged into another: ask for the one it is now, which the reason names. The
 entity is on the command as `acts_on`, for whoever approves it, and in the audit log. If it has changed by the time the
 command runs, the command fails without acting, and has to be asked for again.
 
