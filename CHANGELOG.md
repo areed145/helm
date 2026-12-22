@@ -7,6 +7,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An empty `HELM_TOKEN`, such as a blank line in an env file, no longer turns off the `http.token` in the config file and leaves the API open (areed145/relay#220). With no token in the file, Helm runs open as before.
 - A command to Home Assistant can't be pointed away from its target or action (#25). Params with an `entity_id`, `device_id`, `area_id`,
   `floor_id` or `label_id` replaced the target or added to it, and an action with a `/` led to another service, so a
   command could act on something its policy, approval and audit row didn't name. Both are refused now.
