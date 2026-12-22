@@ -1,0 +1,54 @@
+# Console
+
+`helm serve` serves Helm's terminal console in the browser at `/`: open `http://<host>:8102/` on a computer or a phone. The
+same console opens in a shell with `helm` (see [Command line](cli.md)). It reads Helm over its HTTP API.
+
+**It only shows things.** Nothing in it asks for, approves, rejects, cancels or reassigns a command. Commands are approved
+through [Conn](https://areed145.github.io/conn/) or the [HTTP API](api.md).
+
+![Commands that wait for approval, with the highlighted one in full](../assets/terminal-waiting.png)
+
+| Tab | Key | Shows |
+|---|---|---|
+| Home | `1` | What needs a look (a broken audit log, Relay away, refused events, commands that failed or were blocked in the last day, commands that wait), then the first waiting and newest commands, and this Helm's adapters |
+| Waiting | `2` | Commands that wait for approval, and how long is left |
+| Commands | `3` | The newest 200 commands in every state, and why any was blocked, rejected or failed |
+| Policies | `4` | The [policies](../explanation/policies.md) in the order they decide, with their limits and interlocks |
+| Setups | `5` | What each site [adds to this node](../how-to/set-up-a-site.md) |
+| Audit log | `6` | The newest 200 rows of the [audit log](../explanation/audit.md) |
+
+The highlighted row is shown in full below its table. For a command that is what it acts on and with what, who asked and why,
+its policy and approvals, and every audit row about it. `on` is what the adapter found the target to be, such as a Home
+Assistant entity, or else its Lattice id.
+
+| Key | Does |
+|---|---|
+| `[` `]` | The tab before, the tab after |
+| `↑` `↓`, `tab` | Move; to the detail, to scroll it, and back |
+| `/`, `esc` | Show only rows with these words; clear that |
+| `r`, `?`, `q` | Refresh, show the keys, quit |
+
+Lists are read again every 5 seconds. Helm checks its whole audit log each time it is asked how it is, so Home asks once a
+minute; `r` asks at once.
+
+## In the browser
+
+- **Addresses.** Each tab has its own (`/#waiting`), for bookmarks and links. A reload comes back to it.
+- **Times** are in the browser's time zone.
+- **On a phone,** tap a tab, a row or a key in the footer, and swipe to scroll. The bar at the bottom has the keys a phone
+  lacks. `?fontsize=11` in the address fits more on the screen.
+- **Sign-in.** When Helm has a `HELM_TOKEN`, the page asks for it once and stays signed in for 30 days.
+- **Open to anyone.** `http.console_sign_in: false` skips that, for a network where everyone may look, and so does having no
+  token at all. The API still asks for the token.
+- **Without a shared token,** when `sign_in` or `http.callers` is set, the console has nothing to read with. It isn't served
+  and `/` goes to the web page.
+- **Behind a proxy,** pass WebSockets and the `Host` header on.
+
+![The console on a phone](../assets/terminal-phone.png){ width="320" }
+
+`http.consoles` limits how many can be open at once, and `http.console: false` turns the served console off (see
+[Configuration](configuration.md)).
+
+## The web page
+
+The web page is at `/web`. It only shows things too. It asks for the token once and keeps it in the browser.

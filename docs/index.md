@@ -83,7 +83,7 @@ policy says so, and that leaves a hash-chained **audit** record. Only **adapters
 ```bash
 pip install "helm-control[all] @ git+https://github.com/areed145/helm"
 helm demo                                    # a light, a lock that waits for approval, a setpoint over its limit
-helm -c examples/helm.local.yaml serve       # API and console on http://localhost:8102
+helm -c examples/helm.local.yaml serve       # terminal console on http://localhost:8102
 ```
 
 ## Part of Ops OS { #ops-os }

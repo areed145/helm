@@ -20,7 +20,7 @@ home; valves and setpoints at work) goes through Helm, never through an ordinary
   equipment.
 - **An audit log** chained by hash, so an edited or deleted row shows, and every step published on Relay as
   `control.<site>.command.*`.
-- **An HTTP API, an MCP server, a command line and a console.** Agents can preview and request; only people approve.
+- **An HTTP API, an MCP server, a command line and a terminal console, also in the browser and on a phone.** Agents can preview and request; only people approve.
 
 ## The guiding principle
 
@@ -59,7 +59,7 @@ waiting for approval and forwards a person's approve or reject.
 pip install "helm-control[all] @ git+https://github.com/areed145/helm"
 helm demo                                                    # a light, a lock that needs approval, a limit
 helm -c examples/helm.local.yaml preview ent_01JTHERMO climate.set_temperature '{"temperature": 30}'
-helm -c examples/helm.local.yaml serve                       # API and console on http://localhost:8102
+helm -c examples/helm.local.yaml serve                       # terminal console on http://localhost:8102, web page at /web
 ```
 
 The example config uses the `log` adapter, so nothing in the house changes until you route actions to a real one.
@@ -68,7 +68,7 @@ The example config uses the `log` adapter, so nothing in the house changes until
 
 - **Tutorials:** [Getting started](docs/tutorials/index.md)
 - **How-to guides:** [Connect Home Assistant](docs/how-to/home-assistant.md) · [Write an adapter](docs/how-to/write-an-adapter.md) · [Write an interlock](docs/how-to/write-an-interlock.md) · [Check the audit log](docs/how-to/check-the-audit-log.md)
-- **Reference:** [Configuration](docs/reference/configuration.md) · [HTTP API](docs/reference/api.md) · [MCP server](docs/reference/mcp.md) · [Events on Relay](docs/reference/events.md)
+- **Reference:** [Console](docs/reference/console.md) · [Command line](docs/reference/cli.md) · [Configuration](docs/reference/configuration.md) · [HTTP API](docs/reference/api.md) · [MCP server](docs/reference/mcp.md) · [Events on Relay](docs/reference/events.md)
 - **Explanation:** [Principle and scope](docs/explanation/scope.md) · [Commands](docs/explanation/commands.md) · [Policies](docs/explanation/policies.md) · [Adapters](docs/explanation/adapters.md) · [The audit log](docs/explanation/audit.md)
 - **Project:** [Plan](docs/project/plan.md) · [Roadmap](docs/project/roadmap.md) · [Gaps](docs/project/gaps.md)
 

@@ -1,7 +1,7 @@
 # HTTP API
 
-`helm serve` serves the API and the console on port 8102. Once a shared token, a caller or
-sign-in is [configured](configuration.md#who-is-calling), every route except `/healthz` and `/` needs
+`helm serve` serves the API and the [consoles](console.md) on port 8102. Once a shared token, a caller or
+sign-in is [configured](configuration.md#who-is-calling), every route except `/healthz`, `/`, `/web` and `/terminal/*` needs
 `Authorization: Bearer <token>`.
 
 A caller's own token or a person's sign-in says who is asking, so `requested_by` and `by` may be left out; naming
@@ -9,6 +9,9 @@ anyone else is refused. With only the shared token, or none, they are needed and
 
 | Route | Does |
 |---|---|
+| `GET /` | The [terminal console](console.md), or a redirect to `/web` when it is off or not installed |
+| `GET /web` | The [web page](console.md#the-web-page) |
+| `GET`, `POST /terminal/session`, `/terminal/ws` | How the console's page signs in and runs; not for other callers |
 | `POST /commands/preview` | Dry run: `target`, `action`, `params` |
 | `POST /commands` | Request: `target`, `action`, `params`, `requested_by`, `reason`, `case_id`, `correlation`, `causation` (the id of the message that caused the request) |
 | `GET /commands?state=&target=&owner=&limit=` | Commands, newest first. `owner` keeps those someone has to follow |

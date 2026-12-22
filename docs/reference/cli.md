@@ -1,0 +1,22 @@
+# Command line
+
+```
+helm [-c CONFIG] [--url URL] [--tab TAB] [--no-splash]   # the terminal console
+helm [-c CONFIG] serve | mcp | preview | verify | demo
+```
+
+With no command, `helm` opens the [terminal console](console.md) on the Helm at `--url` (default `$HELM_URL`, else this
+machine's port in the config), with `HELM_TOKEN` as its token. It only shows things. It needs the `tui` extra.
+
+| Option | Means |
+|---|---|
+| `--tab waiting` | Open on that tab: `home`, `waiting`, `commands`, `policies`, `setups` or `audit` |
+| `--no-splash` | Skip the banner |
+
+| Command | Does |
+|---|---|
+| `serve` | Run Helm, and serve the terminal console at `/`, the web page at `/web` and the [HTTP API](api.md). `--host`, `--port` |
+| `mcp` | Run the [MCP server](mcp.md). `--transport stdio` or `http`, `--port` |
+| `preview TARGET ACTION [PARAMS]` | Dry-run a command against the policies and adapters. `PARAMS` is a JSON object |
+| `verify` | Check the audit log's hash chain; exits with 1 when it is broken |
+| `demo` | Three commands through policies, approval and limits, in memory |

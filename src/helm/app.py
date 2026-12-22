@@ -1,17 +1,21 @@
-"""The HTTP API and the console, served by ``helm serve`` (default port 8102).
+"""The HTTP API and the consoles, served by ``helm serve`` (default port 8102): the terminal console at ``/``
+(:mod:`helm.terminal`) and the web page at ``/web``.
 
-Every route except ``/healthz`` and ``/`` needs ``Authorization: Bearer ...`` once a token, a caller or sign-in is
+Every route except those and ``/healthz`` needs ``Authorization: Bearer ...`` once a token, a caller or sign-in is
 configured. :mod:`helm.signin` turns it into who is asking.
 """
 
 from __future__ import annotations
 
+import logging
+import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from . import __version__
@@ -22,6 +26,8 @@ from .node import make_bus, mount_basics
 from .service import CommandError, HelmService
 from .setups import Setup, SetupError, Stored
 from .signin import Decider, Door, Installer, Reader, Requester
+
+log = logging.getLogger("helm")
 
 
 class CommandIn(BaseModel):
@@ -74,6 +80,27 @@ def found(fn: Callable[[], Stored]) -> Stored:
         raise HTTPException(404, str(e)) from e
 
 
+def _serve_terminal(app: FastAPI, cfg: Config) -> bool:
+    """Serve the terminal console at ``/``, reading this Helm over its own API. False when it can't be."""
+    http = cfg.http
+    if not http.console:
+        return False
+    if (cfg.sign_in or http.callers) and not http.token:
+        log.info("no terminal console at /: it uses http.token, and there is none")
+        return False
+    try:
+        from .terminal import mount
+        from .tui import TABS
+    except ImportError as e:
+        log.warning("the terminal console needs the tui extra (%s); serving the web page only", e)
+        return False
+    host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(http.host, http.host)
+    command = [sys.executable, "-m", "helm", "--url", f"http://{f'[{host}]' if ':' in host else host}:{http.port}"]
+    mount(app, piece="helm", command=command, env={"HELM_TOKEN": http.token} if http.token else {}, token=http.token,
+          sign_in=http.console_sign_in, tabs=TABS, limit=http.consoles)  # fmt: skip
+    return True
+
+
 def create_app(cfg: Config, service: HelmService | None = None, *, start: bool = True,
                transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
     svc = service or build_service(cfg)
@@ -93,6 +120,11 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
     app.state.service = svc
     app.state.door = Door(cfg.http.token, cfg.http.callers, cfg.sign_in, svc.roles_of, transport)
     mount_basics(app, svc.health)
+    if not _serve_terminal(app, cfg):
+
+        @app.get("/", include_in_schema=False)
+        async def console() -> RedirectResponse:
+            return RedirectResponse("web")
 
     @app.get("/api/info")
     async def info(who: Reader) -> dict[str, Any]:
