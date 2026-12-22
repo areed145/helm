@@ -4,11 +4,12 @@ from datetime import timedelta
 
 import pytest
 
-from helm.db import now
+from helm.bus import MemoryBus
+from helm.db import Database, now
 from helm.models import CommandState
 from helm.service import CommandError, HelmService
 
-from .conftest import calls
+from .conftest import calls, config
 
 
 async def test_no_approval_runs_at_once(svc: HelmService) -> None:
@@ -32,6 +33,22 @@ async def test_approvals(svc: HelmService) -> None:
     assert c.state is CommandState.SUCCEEDED and len(calls(svc)) == 1
     with pytest.raises(CommandError):
         await svc.reject(c.id, "bea")
+
+
+@pytest.mark.parametrize("by", ["agent:seer", "Agent:Seer", " agent:seer", "agent", "service:dispatch", " "])
+async def test_only_a_person_decides_whatever_the_policy_says(by: str) -> None:
+    # "any second person": approvals without approver roles
+    anyone = HelmService(config(policies=[{"name": "any", "approvals": 1}]), Database("memory"), MemoryBus("helm", "lake"))
+    c = await anyone.request("ent_CCR", "lighting.step", requested_by="cat")
+    for decide in (anyone.approve, anyone.reject):
+        with pytest.raises(CommandError, match="person"):
+            await decide(c.id, by)
+    # not even with a role that may approve
+    with pytest.raises(CommandError, match="person"):
+        await anyone.approve(c.id, by, roles=["owners"])
+    assert anyone.get(c.id).state is CommandState.PENDING and calls(anyone) == []
+    assert [e["event"] for e in anyone.audit.entries(c.id)] == ["requested"]
+    assert (await anyone.approve(c.id, "dee")).state is CommandState.SUCCEEDED
 
 
 async def test_reject_cancel_expire(svc: HelmService) -> None:

@@ -18,4 +18,5 @@
 | `GET /api/info` | Site, Relay connection, adapters, policies, audit check |
 
 Errors: `404` for an unknown command, `409` for a decision that can't be made (approving your own command, approving
-twice, a command that is no longer pending), `422` for a malformed request.
+twice, a command that is no longer pending, an
+agent or a service approving or rejecting), `422` for a malformed request.

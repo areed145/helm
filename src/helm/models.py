@@ -24,6 +24,21 @@ class CommandState(StrEnum):
         return self not in (CommandState.PENDING, CommandState.RUNNING)
 
 
+class ActorKind(StrEnum):
+    """What an actor is. Only a person may decide a command."""
+
+    PERSON = "person"
+    AGENT = "agent"
+    SERVICE = "service"
+
+    @classmethod
+    def of(cls, name: str) -> ActorKind:
+        """The kind a name declares by its prefix, ``agent:seer`` or ``service:dispatch``; any other name is taken
+        for a person's. A bare ``agent`` is what the MCP server's callers are called when they give no name."""
+        prefix = name.strip().lower().partition(":")[0].strip()
+        return cls(prefix) if prefix in (cls.AGENT, cls.SERVICE) else cls.PERSON
+
+
 class Approval(BaseModel):
     by: str
     at: datetime
