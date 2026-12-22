@@ -20,7 +20,7 @@ routes:
 | Type | Does |
 |---|---|
 | `log` | Records the call and changes nothing |
-| `homeassistant` | `POST /api/services/<domain>/<service>` with the mapped `entity_id` and the params. `action` is `<domain>.<service>`. A target with no mapping is refused. |
+| `homeassistant` | `POST /api/services/<domain>/<service>` with the mapped `entity_id` and the params. `action` is `<domain>.<service>`. A target with no mapping is refused, and so are params that would change it (`entity_id`, `area_id` and the like). |
 
 ## Writing one
 

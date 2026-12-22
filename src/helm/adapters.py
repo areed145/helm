@@ -14,6 +14,7 @@ as OPC UA writes through a DMZ broker, are planned plug-ins.
 from __future__ import annotations
 
 import os
+import re
 from typing import Any, Protocol
 
 import httpx
@@ -57,10 +58,16 @@ class LogAdapter:
         return {"logged": True}
 
 
+_NAME = re.compile(r"[a-z0-9_]+")
+# what Home Assistant takes in a service call as the things to act on
+_TARGETS = ("entity_id", "device_id", "area_id", "floor_id", "label_id")
+
+
 class HomeAssistantAdapter:
     """Calls ``POST /api/services/<domain>/<service>`` on Home Assistant. ``action`` is ``<domain>.<service>``.
 
-    ``entities`` maps Lattice ids to Home Assistant entity ids; a target that isn't mapped is refused.
+    ``entities`` maps Lattice ids to Home Assistant entity ids; a target that isn't mapped is refused. So are params that
+    say what to act on: policies, approvals and the audit log go by the command's target.
     """
 
     def __init__(self, name: str, url: str, token: str, entities: dict[str, str], timeout: float = 10.0,
@@ -76,8 +83,10 @@ class HomeAssistantAdapter:
         if cmd.target not in self.entities:
             raise AdapterError(f"{cmd.target} has no Home Assistant entity in adapter {self.name!r}")
         domain, _, service = cmd.action.partition(".")
-        if not domain or not service:
+        if not _NAME.fullmatch(domain) or not _NAME.fullmatch(service):  # it goes into the URL: a ``/`` would lead elsewhere
             raise AdapterError(f"action {cmd.action!r} must be <domain>.<service>")
+        if named := [k for k in _TARGETS if k in cmd.params]:
+            raise AdapterError(f"a command acts on its target only, so its params can't have {', '.join(named)}")
         return f"/api/services/{domain}/{service}", {"entity_id": self.entities[cmd.target], **cmd.params}
 
     async def dry_run(self, cmd: Command) -> dict[str, Any]:
