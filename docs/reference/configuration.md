@@ -72,6 +72,7 @@ lattice:                                 # asked which site a target is at, by t
 | `HELM_CONFIG` | The config file |
 | `HELM_SITE`, `HELM_STORE`, `HELM_PORT` | `site`, `store`, `http.port` |
 | `HELM_TOKEN` | `http.token`, the shared bearer token for the API |
+| `OPS_OS_LINKS` | Where a person opens each piece's console, for the `0` key: `conn=:8110,relay=:8096`. The same value for every piece |
 | `HELM_CONSOLE_SIGN_IN` | `http.console_sign_in`: `false` lets anyone who can reach Helm open the [console](console.md#in-the-browser), which only shows things |
 | `HELM_URL` | The Helm that `helm` with no command opens |
 | `HELM_NATS_URL` | `nats.servers`, and turns `relay.enabled` on |
