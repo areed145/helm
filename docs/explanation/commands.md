@@ -22,7 +22,8 @@ Dispatch `case_id` and a `correlation` id that ties it to the alert and case tha
 
 A policy's `approvals` sets how many distinct people must approve, and `approvers` which roles they need (empty means
 anyone). The requester can never approve their own command, and nobody approves twice. When the last approval arrives,
-Helm checks limits and interlocks **again** (time has passed) and runs the command, or blocks it.
+Helm checks limits and interlocks **again** (time has passed) and runs the command, or blocks it. A reject, a cancel or the
+end of its window during those checks still stops it, and it is handed to its adapter at most once.
 
 Agents get no approve tool over MCP, and Helm refuses an agent's or a service's approval over HTTP too: approving is
 for people. With [sign-in](../how-to/sign-in.md), "the requester" and "distinct people" rest on who signed in, not on a
