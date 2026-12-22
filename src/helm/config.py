@@ -8,6 +8,7 @@ from typing import Any
 from pydantic import Field
 
 from .policy import Match, Policy
+from .reach import LatticeConfig
 from .settings import Model, NodeConfig, load
 
 
@@ -23,6 +24,8 @@ class Config(NodeConfig):
     # person -> roles, until the shared sign-in supplies them
     roles: dict[str, list[str]] = Field(default_factory=dict)
     sweep: str = "30s"
+    # asked which site a target is at, by the site_reachable interlock
+    lattice: LatticeConfig | None = None
 
 
 def load_config(path: str | Path | None = None, **overrides: Any) -> Config:

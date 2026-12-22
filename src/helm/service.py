@@ -22,6 +22,7 @@ from .config import Config
 from .db import Database, dumps, iso, loads, now, parse_time
 from .models import Approval, Command, CommandState
 from .policy import Policies, Policy
+from .reach import LatticeSites, SiteFinder
 from .settings import parse_duration
 
 log = logging.getLogger("helm.service")
@@ -45,14 +46,15 @@ class CommandError(ValueError):
 
 
 class HelmService:
-    def __init__(self, cfg: Config, db: Database, bus: Bus, adapters: dict[str, Adapter] | None = None) -> None:
+    def __init__(self, cfg: Config, db: Database, bus: Bus, adapters: dict[str, Adapter] | None = None,
+                 finder: SiteFinder | None = None) -> None:
         self.cfg = cfg
         self.db = db
         self.bus = bus
         db.script(DDL)
         self.audit = AuditLog(db)
         self.outbox = Outbox(db, bus, domain="control")
-        self.policies = Policies(cfg.policies)
+        self.policies = Policies(cfg.policies, bus, finder or (LatticeSites(cfg.lattice) if cfg.lattice else None))
         self.adapters: dict[str, Adapter] = adapters if adapters is not None else {
             name: build_adapter(name, raw) for name, raw in cfg.adapters.items()}
         for r in cfg.routes:

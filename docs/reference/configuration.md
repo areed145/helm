@@ -18,9 +18,15 @@ routes:                                  # first match picks the adapter
   - {match: {action: "light.*"}, adapter: lake-ha}
 policies:                                # first match decides; see Policies
   - {name: lights, match: {action: "light.*"}}
+lattice:                                 # asked which site a target is at, by the site_reachable interlock
+  url: "http://lattice:8095"
+  namespace: home
+  scheme: ha_site                        # the identifier that names a site entity with Relay's site name (default: site)
+  hierarchy: location                    # the hierarchy that leads up to the site (default: the ontology's own choice)
+  token: "${LATTICE_TOKEN}"
 ```
 
-`${NAME}` in an adapter's `token` reads the environment, so secrets stay out of the file.
+`${NAME}` in an adapter's or `lattice`'s `token` reads the environment, so secrets stay out of the file.
 
 | Variable | Sets |
 |---|---|

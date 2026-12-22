@@ -57,6 +57,10 @@ class Bus(Protocol):
                       eid: str | None = None, causation: str | None = None) -> None: ...
     async def consume(self, pattern: str, durable: str, handler: Handler) -> None: ...
 
+    async def sites(self) -> list[dict[str, Any]]:
+        """Each site's liveness as Relay's hub hears it: ``{site, status, last_seen, ...}``."""
+        ...
+
     @property
     def connected(self) -> bool: ...
 
@@ -69,6 +73,7 @@ class MemoryBus:
         self.site = site
         self.published: list[Envelope] = []
         self._consumers: list[tuple[str, Handler]] = []
+        self.site_status: list[dict[str, Any]] = []  # what sites() answers; empty when running alone
 
     async def start(self) -> None:
         return None
@@ -97,6 +102,9 @@ class MemoryBus:
 
     async def consume(self, pattern: str, durable: str, handler: Handler) -> None:
         self._consumers.append((pattern, handler))
+
+    async def sites(self) -> list[dict[str, Any]]:
+        return list(self.site_status)
 
 
 class RelayBus:
@@ -127,6 +135,10 @@ class RelayBus:
 
     async def consume(self, pattern: str, durable: str, handler: Handler) -> None:
         await self.relay.consume(pattern, durable, handler)
+
+    async def sites(self) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = await self.relay.sites()
+        return out
 
 
 class Outbox:

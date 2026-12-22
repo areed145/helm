@@ -31,8 +31,16 @@ Conditions that must hold when a command is requested and again just before it r
 |---|---|
 | `window` | Local time is between `start` and `end` (`HH:MM`; wraps past midnight) |
 | `lockout` | Never: refuses every matching command with its `reason`, for maintenance or an unattended site |
+| `site_reachable` | Relay's hub is hearing from the site the target is at |
 
 An interlock type is a plug-in under `helm.interlocks`; see [Write an interlock](../how-to/write-an-interlock.md).
+
+A command to a cut-off site at best times out, and at worst reports success for something that never happened. So
+`site_reachable` finds the target's site by walking up from it in Lattice (the `lattice` section of the
+[configuration](../reference/configuration.md)), or takes it from the policy (`{type: site_reachable, site: hewie}`),
+and asks Relay whether that site is being heard. Not knowing blocks too: a site never heard from, a target whose site
+can't be found, or Relay or Lattice not answering. Helm's own site needs no link, so it always passes.
+
 Planned: an interlock that reads current equipment state from Relay (the door is open, the pump is running).
 
 ## Rate limits
