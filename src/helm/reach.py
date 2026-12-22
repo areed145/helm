@@ -1,0 +1,106 @@
+"""``site_reachable``: refuse a command to equipment at a site nobody is hearing from.
+
+A command sent to a cut-off site at best times out, and at worst reports success for something that never happened.
+Relay's hub knows which sites it hears (``relay.sites``); Lattice knows where a thing is. This interlock puts the two
+together, at request time and again right before the adapter runs, like every interlock.
+
+    lattice: {url: "http://lattice:8095", namespace: home, scheme: ha_site, token: "${LATTICE_TOKEN}"}
+    policies:
+      - name: house-switches
+        match: {action: "switch.*"}
+        interlocks: [{type: site_reachable}]                  # the site is looked up from the target
+      - name: hewie-pump
+        match: {target: "ent_01JPUMP"}
+        interlocks: [{type: site_reachable, site: hewie}]     # or named here, with no Lattice to ask
+
+Helm refuses by default, so anything short of "the target is at a site that is being heard" blocks: a quiet site, one
+never heard from, a target whose site can't be found, or Relay or Lattice not answering. The node's own site needs no
+link, so it is always reachable.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Protocol
+
+import httpx
+
+from .adapters import _env
+from .bus import Bus
+from .models import Command
+from .settings import Model
+
+
+class LatticeConfig(Model):
+    """Where to ask what site a target is at."""
+
+    url: str
+    namespace: str
+    scheme: str = "site"  # the identifier that names a site entity with Relay's site name
+    hierarchy: str | None = None  # the hierarchy that leads up to the site (default: the ontology's own choice)
+    token: str = ""
+    timeout: float = 5.0
+
+
+class SiteFinder(Protocol):
+    async def site_of(self, target: str, sites: list[str]) -> str | None:
+        """Which of ``sites`` the target is at, or ``None`` when that isn't known."""
+        ...
+
+
+class LatticeSites:
+    """Finds a target's site by walking up from it in Lattice. Where a thing is can change, so nothing is cached."""
+
+    def __init__(self, cfg: LatticeConfig, transport: httpx.AsyncBaseTransport | None = None) -> None:
+        self.cfg = cfg
+        self.transport = transport
+
+    async def site_of(self, target: str, sites: list[str]) -> str | None:
+        token = _env(self.cfg.token)
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        base = f"{self.cfg.url.rstrip('/')}/api/ns/{self.cfg.namespace}"
+        async with httpx.AsyncClient(headers=headers, timeout=self.cfg.timeout, transport=self.transport) as http:
+            params = {"hierarchy": self.cfg.hierarchy} if self.cfg.hierarchy else {}
+            r = await http.get(f"{base}/entities/{target}/path", params=params)
+            r.raise_for_status()
+            above = {step["id"] for path in r.json()["paths"] for step in path}
+            at = []
+            for site in sites:
+                r = await http.get(f"{base}/lookup", params={"ref": f"{self.cfg.scheme}={site}"})
+                r.raise_for_status()
+                if above & set(r.json()["entities"]):
+                    at.append(site)
+        return at[0] if len(at) == 1 else None  # at two sites at once is not an answer
+
+
+class SiteReachable:
+    def __init__(self, bus: Bus, finder: SiteFinder | None = None, site: str | None = None) -> None:
+        if site is None and finder is None:
+            raise ValueError("the site_reachable interlock needs a site, or lattice in the config to find it")
+        self.bus, self.finder, self.site = bus, finder, site
+
+    async def check(self, cmd: Command, at: datetime) -> str | None:
+        if self.site == self.bus.site:
+            return None
+        try:
+            known: dict[str, dict[str, Any]] = {s["site"]: s for s in await self.bus.sites()}
+        except Exception as e:
+            return f"can't tell which sites are reachable: Relay did not answer ({type(e).__name__})"
+        site = self.site
+        if site is None:
+            assert self.finder is not None
+            try:
+                site = await self.finder.site_of(cmd.target, sorted({*known, self.bus.site}))
+            except Exception as e:
+                return f"can't tell which site {cmd.target} is at: Lattice did not answer ({type(e).__name__})"
+            if site is None:
+                return f"can't tell which site {cmd.target} is at"
+            if site == self.bus.site:
+                return None
+        st = known.get(site)
+        if st is None:
+            return f"site {site} is not one Relay listens for"
+        if st["status"] == "online":
+            return None
+        heard = f"last heard {st['last_seen']}" if st.get("last_seen") else "never heard from"
+        return f"site {site} is not reachable: {heard}"

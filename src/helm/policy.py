@@ -25,8 +25,10 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .bus import Bus
 from .models import Command
 from .plugins import load
+from .reach import SiteFinder, SiteReachable
 
 
 class Match(BaseModel):
@@ -91,13 +93,17 @@ class Lockout:
         return self.reason
 
 
-def build_interlock(raw: dict[str, Any]) -> Interlock:
+def build_interlock(raw: dict[str, Any], bus: Bus | None = None, finder: SiteFinder | None = None) -> Interlock:
     opts = {k: v for k, v in raw.items() if k != "type"}
     kind = raw.get("type", "")
     if kind == "window":
         return Window(**opts)
     if kind == "lockout":
         return Lockout(**opts)
+    if kind == "site_reachable":
+        if bus is None:
+            raise ValueError("the site_reachable interlock needs the node's connection to Relay")
+        return SiteReachable(bus, finder, **opts)
     cls = load("helm.interlocks", kind)
     il: Interlock = cls(**opts)
     return il
@@ -124,12 +130,12 @@ def check_limits(policy: Policy, params: dict[str, Any]) -> list[str]:
 
 
 class Policies:
-    def __init__(self, policies: list[Policy]) -> None:
+    def __init__(self, policies: list[Policy], bus: Bus | None = None, finder: SiteFinder | None = None) -> None:
         names = [p.name for p in policies]
         if len(names) != len(set(names)):
             raise ValueError("policy names must be unique")
         self.policies = policies
-        self._interlocks = {p.name: [build_interlock(i) for i in p.interlocks] for p in policies}
+        self._interlocks = {p.name: [build_interlock(i, bus, finder) for i in p.interlocks] for p in policies}
 
     def find(self, cmd: Command) -> Policy | None:
         return next((p for p in self.policies if p.match.fits(cmd)), None)

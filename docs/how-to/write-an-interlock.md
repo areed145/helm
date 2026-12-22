@@ -1,7 +1,7 @@
 # Write an interlock
 
 An interlock is a condition that must hold when a command is requested and again just before it runs. Helm ships
-`window` and `lockout`; this guide adds another as a plug-in.
+`window`, `lockout` and `site_reachable`; this guide adds another as a plug-in.
 
 ## 1. Write the class
 
