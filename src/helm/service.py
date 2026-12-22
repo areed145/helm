@@ -87,10 +87,11 @@ class HelmService:
 
     def _still_true(self, kind: str, data: dict[str, Any]) -> bool:
         """Whether an event that was refused can still go out at a start. A request that was waiting for approval can't
-        once it is decided: it would page someone to approve it."""
+        once it has run, was decided or ran out of time: it would page someone to approve it."""
         if kind != "control.command.requested" or data.get("state") != CommandState.PENDING:
             return True
-        return self.get(data["command_id"]).state is CommandState.PENDING
+        cmd = self.get(data["command_id"])
+        return cmd.state is CommandState.PENDING and (cmd.expires is None or cmd.expires > now())
 
     async def _sweeper(self) -> None:
         every = parse_duration(self.cfg.sweep).total_seconds()

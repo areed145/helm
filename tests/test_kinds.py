@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +11,7 @@ from relay import ValidationFailed
 
 from helm.app import create_app
 from helm.bus import MemoryBus, Outbox, RelayBus
-from helm.db import Database
+from helm.db import Database, now
 from helm.service import HelmService
 
 from .conftest import config
@@ -84,6 +85,27 @@ async def test_a_refused_request_goes_out_later_only_while_it_still_waits() -> N
         assert sent == ([] if decided else ["control.command.requested"])
         assert again.info()["refused_events"] == 0 and again.health()["ok"] is True
         assert (again.outbox.history(cmd.id)[0]["error"] or "").startswith("dropped: ") == decided
+
+
+async def test_a_refused_request_whose_time_ran_out_while_helm_was_down_isnt_sent() -> None:
+    db = Database("memory")
+    svc = HelmService(config(), db, Refusing("control.command.requested"))
+    cmd = await svc.request("ent_DOOR", "lock.unlock", requested_by="cal")
+    await svc.outbox.flush()
+    cmd.expires = now() - timedelta(minutes=1)
+    svc._save(cmd)  # nothing has marked it expired yet
+    _, sent = await restarted(db)
+    assert sent == []
+
+
+async def test_an_event_sent_late_says_when_it_happened() -> None:
+    db = Database("memory")
+    box = Outbox(db, bus := MemoryBus("helm", "lake"), "control")
+    with db.transaction():
+        box.record("setup.changed", "setup:hewie", SETUP)
+    db.execute("UPDATE helm_events SET at = ?", ("2026-09-01T08:00:00+00:00",))
+    await box.flush()
+    assert bus.published[0].time == datetime(2026, 9, 1, 8, tzinfo=UTC)
 
 
 async def test_an_event_that_is_wrong_in_itself_stays_counted() -> None:

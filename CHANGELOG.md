@@ -10,8 +10,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Helm says when its events are refused (#22). Its own kinds ship in the package (`src/helm/kinds/control.yaml`, moved
   from `examples/kinds/`), every event is checked against them, and they win over the same ones in `relay.kinds`, so a
   folder left from an older version can't make Helm refuse its own events. An event its check refuses is counted as
-  `refused_events` in `/api/info`, turns `ok` false in `/healthz`, and is tried again at the next start. A config that
-  names `examples/kinds` can leave `relay.kinds` out.
+  `refused_events` in `/api/info`, turns `ok` false in `/healthz`, and is tried again at the next start. It goes out
+  with the time it happened, as does one that waited for Relay. **Before upgrading,** take `examples/kinds` out of
+  `relay.kinds`: that folder is gone, and Helm doesn't start with a folder that isn't there.
 - A command runs at most once, also with several Helms on one Postgres. Approvals that arrived together could run it twice, and a reject or cancel while Helm was checking it again was lost. An approval window that closes during those checks now stops the command too (#17).
 - Agents and services can't approve or reject a command, whatever its policy says. Before, a policy with no `approvers` let `agent:seer` approve over HTTP (areed145/relay#111).
 - VS Code picks this folder's own `.venv`: the dev kit no longer sets `python.defaultInterpreterPath` to `${workspaceFolder}/...`, which reported an invalid interpreter in the multi-root workspace, and the dev container writes `/workspaces/ops-os.code-workspace` (areed145/relay#133).

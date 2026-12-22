@@ -6,7 +6,8 @@ Each audit step is also written to the outbox in the same transaction and publis
 Helm follows Relay's [correlation rule](https://areed145.github.io/relay/explanation/envelope/): a command requested
 from a case carries the `correlation` it was given (the case's), so the alert, the case and the command share one
 chain. A command nothing caused starts its own: its `requested` event's id is the correlation of every event after it.
-Each event's envelope id is fixed when it is written to the outbox, so a re-send after an outage is stored once.
+Each event's envelope id is fixed when it is written to the outbox, so a re-send after an outage is stored once. Its `time` is
+when it happened, however late it is sent.
 
 Each event also names its causation, the id of the message that directly caused it. `requested` names the
 `causation` the requester gave (say, the Dispatch event its step acted on); a person's own request has none.
@@ -29,5 +30,6 @@ Schemas are in `src/helm/kinds/control.yaml`; register them at the hub. Helm che
 ships with it, before sending.
 
 An event refused by that check is parked so the rest keep moving. `GET /api/info` counts it as `refused_events`,
-`/healthz` says `"ok": false`, and Helm tries it again at the next start. A request for an approval that has been decided
-since isn't sent, because it would page someone about nothing; it stays in the audit log.
+`/healthz` says `"ok": false`, and Helm tries it again at the next start. A `requested` event
+whose command has run, been decided or run out of time since isn't sent, because it would page someone to approve it; it
+stays in the audit log.

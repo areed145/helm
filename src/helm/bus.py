@@ -14,12 +14,13 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 from importlib.resources import as_file, files
 from typing import Any, Protocol
 
 from relay import Envelope, Kind, Registry, Relay, Source, SubjectError, ValidationFailed, matches, new_id
 
-from .db import Database, dumps, iso, loads, now
+from .db import Database, dumps, iso, loads, now, parse_time
 
 log = logging.getLogger("helm.bus")
 
@@ -64,7 +65,7 @@ class Bus(Protocol):
     async def start(self) -> None: ...
     async def close(self) -> None: ...
     async def publish(self, kind: str, data: Any, *, entities: list[str], correlation: str | None,
-                      eid: str | None = None, causation: str | None = None) -> None: ...
+                      eid: str | None = None, causation: str | None = None, at: datetime | None = None) -> None: ...
     async def consume(self, pattern: str, durable: str, handler: Handler) -> None: ...
 
     async def sites(self) -> list[dict[str, Any]]:
@@ -96,11 +97,12 @@ class MemoryBus:
         return True
 
     async def publish(self, kind: str, data: Any, *, entities: list[str], correlation: str | None,
-                      eid: str | None = None, causation: str | None = None) -> None:
+                      eid: str | None = None, causation: str | None = None, at: datetime | None = None) -> None:
         env = Envelope(source=self.source, kind=kind, data=data, entities=entities, correlation=correlation,
                        **_causation(causation))
         if eid:
             env.id = eid
+        env.time = at or env.time
         await self.deliver(env)
 
     async def deliver(self, env: Envelope) -> None:
@@ -137,10 +139,11 @@ class RelayBus:
         return bool(self.relay.connected)
 
     async def publish(self, kind: str, data: Any, *, entities: list[str], correlation: str | None,
-                      eid: str | None = None, causation: str | None = None) -> None:
+                      eid: str | None = None, causation: str | None = None, at: datetime | None = None) -> None:
         env = self.relay.envelope(kind, data, entities=entities, correlation=correlation, **_causation(causation))
         if eid:
             env.id = eid  # the outbox row's id: a re-send is stored once, and causation can name it
+        env.time = at or env.time  # when it happened, however late it is sent
         await self.relay.publish_envelope(env)
 
     async def consume(self, pattern: str, durable: str, handler: Handler) -> None:
@@ -225,6 +228,7 @@ class Outbox:
                     dropped += 1
         if n or dropped:
             log.warning("outbox: trying %d refused event(s) again, and leaving out %d that no longer hold", n, dropped)
+            self._wake.set()
         return n
 
     async def flush(self) -> int:
@@ -234,7 +238,8 @@ class Outbox:
         for r in rows:
             try:
                 await self.bus.publish(r["kind"], loads(r["data"]), entities=loads(r["entities"]),
-                                       correlation=r["correlation"], eid=r["id"], causation=r["causation"])
+                                       correlation=r["correlation"], eid=r["id"], causation=r["causation"],
+                                       at=parse_time(r["at"]))
             except (ValidationFailed, SubjectError) as e:  # park it until the next start, keep the rest moving
                 log.error("outbox: %s refused by Relay: %s", r["kind"], e)
                 self.db.execute("UPDATE helm_events SET sent = ?, error = ? WHERE seq = ?", (iso(now()), str(e), r["seq"]))
