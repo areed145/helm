@@ -47,7 +47,8 @@ The approval is still given, checked and recorded like any other. With `approval
 workflow asks for still waits for a person. A command keeps the rule it was asked for under.
 
 Any person can put a command, an entity or a site [on hold](commands.md#holds), whatever the policy says. Lifting the hold
-takes someone who may approve.
+takes someone who may approve. Your own approval doesn't reach that far: when someone else puts your command on hold, you
+can't lift that hold, and someone else who may approve has to.
 
 ## Limits
 

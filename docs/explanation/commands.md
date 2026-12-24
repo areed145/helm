@@ -96,8 +96,8 @@ until it is reassigned. Its owner can give it to someone else, and so can a serv
 [Dispatch handover](https://areed145.github.io/dispatch/explanation/handover/) is accepted, Dispatch reassigns the
 commands in it to the next person.
 
-`requested_by` never changes. The requester still can't approve the command after handing it over, and nor can anyone
-who has owned it since. Someone who already approved it can't become its owner. Each reassignment is in the audit log,
+`requested_by` never changes. Handing the command over doesn't change whether the requester may approve it, and nobody
+who has owned it since can. Someone who already approved it can't become its owner. Each reassignment is in the audit log,
 under whoever made it, with who it went from and to.
 
 A reassignment names the next person, and Helm has no sign-in id for them. So for an owner it was reassigned to, the name

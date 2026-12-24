@@ -65,6 +65,28 @@ async def test_with_two_approvals_someone_else_is_still_needed() -> None:
     assert (await svc.approve(c.id, "bea")).state is CommandState.SUCCEEDED
 
 
+async def test_a_persons_own_approval_does_not_overrule_someone_elses_hold() -> None:
+    svc = helm()
+    c = await svc.request("ent_PORCH", "light.turn_on", requested_by="adam")
+    hold = await svc.hold("cal", command_id=c.id, reason="wet paint")
+    with pytest.raises(CommandError, match="wet paint"):
+        await svc.approve(c.id, "adam")
+    with pytest.raises(CommandError, match="cal put your command on hold"):
+        await svc.lift(hold.id, "adam", "it is dry")
+    await svc.lift(hold.id, "bea", "it is dry")
+    own = await svc.hold("adam", command_id=c.id)
+    await svc.lift(own.id, "adam", "never mind")  # their own they can
+    assert (await svc.approve(c.id, "adam")).state is CommandState.SUCCEEDED
+
+
+async def test_a_command_keeps_the_rule_it_was_asked_for_under() -> None:
+    svc = helm(own_approval=["ent_HALL"])
+    c = await svc.request("ent_PORCH", "light.turn_on", requested_by="adam")
+    svc.policies.policies[0].own_approval.append("ent_PORCH")
+    with pytest.raises(CommandError, match="own command"):
+        await svc.approve(c.id, "adam")
+
+
 async def test_a_preview_says_whose_approval_counts() -> None:
     svc = helm()
     assert (await svc.preview("ent_PORCH", "light.turn_on", requested_by="adam"))["own_approval"] is True

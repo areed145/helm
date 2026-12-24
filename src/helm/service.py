@@ -629,6 +629,9 @@ class HelmService:
                     self._may_approve(cmd, by, by_id, roles)
                 except CommandError as e:
                     raise CommandError(f"only someone who could approve this command can lift its hold: {e}") from e
+                if (_same(by, by_id, cmd.requested_by, cmd.requested_by_id)  # their own approval doesn't overrule someone else
+                        and not _same(by, by_id, hold.by, hold.by_id)):
+                    raise CommandError(f"{hold.by} put your command on hold, so someone else has to lift it")
             elif hold.lifted_at is None:
                 need = sorted({r for p in self.policies.policies for r in p.approvers
                                if hold.site or fnmatchcase(str(hold.target), p.match.target)})
