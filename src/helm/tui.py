@@ -470,6 +470,12 @@ class HelmConsole(Switching[None]):
         self._base("#tabs", TabbedContent).active = name
         self._focus()
 
+    def action_look(self, name: str) -> None:
+        """Open the tab that has the rows a line on Home is about."""
+        if name in ("waiting", "commands"):
+            self.only_waiting = name == "waiting"
+        self.action_tab(MOVED.get(name, name))
+
     def action_tab_at(self, i: int) -> None:
         if i <= len(TABS):
             self.action_tab(TABS[i - 1])

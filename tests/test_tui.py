@@ -76,6 +76,20 @@ async def test_home_says_what_needs_a_person(make: Make, size: tuple[int, int]) 
         assert "read only" in shown(app, "#status")
 
 
+async def test_a_line_on_home_opens_the_tab_that_has_it(make: Make) -> None:
+    app = make()
+    async with app.run_test(size=(120, 50)) as p:
+        for says, alone in (("waits for approval", True), ("blocked in the last day", False)):
+            await p.press("1")
+            await settle(app, p)
+            lines = ["".join(s.text for s in strip) for strip in app.screen._compositor.render_strips()]
+            row = next(i for i, line in enumerate(lines) if says in line)
+            assert row < 8  # the news is at the top, with no banner over it
+            await p.click(offset=(lines[row].index(says), row))
+            await settle(app, p)
+            assert app.tab == "commands" and app.only_waiting is alone
+
+
 @pytest.mark.parametrize("size", [(140, 45), (48, 34)])
 async def test_every_tab_draws_its_rows_and_the_first_in_full(make: Make, size: tuple[int, int]) -> None:
     app = make()

@@ -15,6 +15,8 @@ through [Conn](https://areed145.github.io/conn/) or the [HTTP API](api.md).
 | Policies | `3` | The [policies](../explanation/policies.md) in the order they decide, with their limits and interlocks, then what each site [adds to this node](../how-to/set-up-a-site.md) |
 | Audit log | `4` | The newest 200 rows of the [audit log](../explanation/audit.md) |
 
+A click or tap on a line under **Needs a look** opens the tab that has its rows.
+
 The highlighted row is shown in full below its table. For a command that is what it acts on and with what, who asked and why,
 its policy and approvals, and every audit row about it. `on` is what the adapter found the target to be, such as a Home
 Assistant entity, or else its Lattice id.
