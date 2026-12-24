@@ -133,7 +133,8 @@ async def test_policies_are_in_the_order_they_decide_with_their_checks(make: Mak
     app = make(tab="policies")
     async with app.run_test(size=(120, 40)) as p:
         await settle(app, p)
-        assert [r["name"] for r in app.rows["policies"]] == ["locks", "thermostat", "lockout", "lights", "hewie-fans", "what hewie adds"]
+        assert [r["name"] for r in app.rows["policies"]] == [
+            "locks", "thermostat", "lockout", "lights", "hewie-fans", "what hewie adds"]
         for words in ("at least 15, at most 26", "2 an hour"):
             await p.press("down") if words.startswith("at least") else None
             await settle(app, p)
