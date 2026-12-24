@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from helm.app import create_app
 from helm.bus import MemoryBus
 from helm.db import Database, now
+from helm.holds import Held
 from helm.models import Command, CommandState
 from helm.service import CommandError, HelmService
 
@@ -114,7 +115,7 @@ async def test_a_hold_called_while_a_command_is_checked_still_stops_it(monkeypat
 async def test_a_held_command_can_still_end_and_its_hold_ends_with_it(svc: HelmService) -> None:
     a, b, x = [await svc.request("ent_DOOR", "lock.unlock", requested_by="cat") for _ in range(3)]
     first = await svc.hold("cal", command_id=a.id)
-    assert await svc.hold("bea", command_id=a.id) == first  # one tap or two, one hold
+    assert await svc.hold("cal", command_id=a.id) == first  # one tap or two, one hold
     for c in (b, x):
         await svc.hold("cal", command_id=c.id)
     assert len(svc.holds.active()) == 3
@@ -155,3 +156,31 @@ def test_holds_over_http() -> None:
         assert c.post(lift, headers=shared, json={"by": "adam", "reason": "fine"}).json()["lifted_by"] == "adam"
         assert c.get("/holds", headers=shared).json() == []
         assert [h["id"] for h in c.get("/holds", headers=shared, params={"active": False}).json()] == [hold["id"]]
+
+
+async def test_each_persons_hold_is_their_own() -> None:
+    svc = service()
+    first = await svc.hold("cal", target=" ent_PORCH ")  # as pasted: it still stops the porch
+    assert first.target == "ent_PORCH" and (await svc.hold("cal", target="ent_PORCH", reason="more")).id == first.id
+    second = await svc.hold("bea", target="ent_PORCH", reason="someone is inside")
+    assert second.id != first.id
+    await svc.lift(first.id, "adam", "cal is done")
+    c = await svc.request("ent_PORCH", "light.turn_on", requested_by="agent:seer")
+    assert (c.state, c.reasons) == (CommandState.BLOCKED, ["ent_PORCH is on hold by bea: someone is inside"])
+
+
+async def test_an_approval_that_meets_a_new_hold_is_not_recorded(svc: HelmService, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hold lands between an approval's first look and the moment it is recorded."""
+    c = await svc.request("ent_DOOR", "lock.unlock", requested_by="cat")
+    assert c.state is CommandState.PENDING
+    look = svc.held
+
+    async def late(cmd: Command) -> Held:
+        seen = await look(cmd)
+        await svc.hold("cal", target="ent_DOOR")
+        return seen
+
+    monkeypatch.setattr(svc, "held", late)
+    with pytest.raises(CommandError, match="on hold by cal"):
+        await svc.approve(c.id, "bea")
+    assert svc.get(c.id).approvals == [] and calls(svc) == []

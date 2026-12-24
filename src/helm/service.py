@@ -487,8 +487,9 @@ class HelmService:
             return None
 
     async def _sites(self) -> set[str]:
-        """Every site this Helm knows of. Relay not answering leaves only its own and those set up here."""
+        """Every site this Helm knows of. Relay not answering leaves its own, those set up here and those its policies name."""
         out = {self.cfg.site, *(r["site"] for r in self.setups.rows())}
+        out |= {str(i["site"]) for p in self.policies.policies for i in p.interlocks if i.get("site")}
         with contextlib.suppress(Exception):
             out |= {str(s["site"]) for s in await self.bus.sites()}
         return out
@@ -507,18 +508,19 @@ class HelmService:
 
     async def hold(self, by: str, *, command_id: str | None = None, target: str | None = None, site: str | None = None,
                    reason: str = "", by_id: str | None = None) -> Hold:
-        """Stop one waiting command, every command to one entity, or every command at one site. Any person may. What is
-        on hold already stays as it is, and that hold is the answer."""
+        """Stop one waiting command, every command to one entity, or every command at one site. Any person may. Each
+        person's hold is their own, so one lifted leaves the others; asking for the same one twice answers with the first."""
         self._person(by, "hold")
-        if sum(bool(v and v.strip()) for v in (command_id, target, site)) != 1:
+        command_id, target, site = ((v or "").strip() or None for v in (command_id, target, site))
+        if sum(bool(v) for v in (command_id, target, site)) != 1:
             raise CommandError("a hold is on one thing: a command_id, a target or a site")
         if site and site not in (known := await self._sites()):  # a misspelled one would stop nothing
             raise CommandError(f"no site {site!r} here (have: {', '.join(sorted(known))})")
         with self.db.transaction():
             cmd = self._pending(command_id) if command_id else None
-            scope = (command_id or None, target or None, site or None)
+            scope = (command_id, target, site)
             for h in self.holds.active():
-                if (h.command_id, h.target, h.site) == scope:
+                if (h.command_id, h.target, h.site, h.by) == (*scope, by):
                     return h
             hold = new_hold(by, by_id, reason.strip(), *scope)
             self.holds.add(hold)

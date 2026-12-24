@@ -52,10 +52,11 @@ Agents and services can do neither. A hold is on one of three things:
   [Lattice](../reference/configuration.md). When it can't tell, a hold on any site stops the command.
 
 A hold on an entity or a site is lifted by someone with an `approvers` role in a policy that covers it. If those policies
-name no role, any person can.
+name no role, any person can. Each person's hold is their own: with two on the same thing, both have to be lifted.
 
 Lifting runs nothing. A command that waited still needs its approvals, and a blocked one has to be asked for again. A
-command already handed to its adapter can't be held. One that is caught while Helm makes its last checks is blocked.
+command already handed to its adapter can't be held. One that is caught while Helm makes its last checks is blocked, also
+when the new hold is on another site, because there is no time left to ask where the target is.
 
 ## Whose it is
 

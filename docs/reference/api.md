@@ -20,7 +20,7 @@ anyone else is refused. With only the shared token, or none, they are needed and
 | `POST /commands/{id}/reject` | `{"by": ..., "note": ...}`; `note` says why and is needed |
 | `POST /commands/{id}/cancel` | `{"by": ...}`, its `owner` only: who asked for it, until it is reassigned |
 | `POST /commands/{id}/reassign` | `{"to": ..., "by": ..., "from": ..., "handover_id": ...}`: give a waiting command to another person. Its owner can, or a service carrying out a handover; an agent can't. `requested_by` doesn't change |
-| `POST /holds` | `{"command_id" or "target" or "site": ..., "by": ..., "reason": ...}`: stop one waiting command, every command to an entity, or every command at a site. Any person may; `reason` is optional. What is on hold already answers with the hold it has |
+| `POST /holds` | `{"command_id" or "target" or "site": ..., "by": ..., "reason": ...}`: stop one waiting command, every command to an entity, or every command at a site. Any person may; `reason` is optional. Each person's hold is their own, and all of them have to be lifted; the same person asking twice gets the hold they have |
 | `GET /holds?active=&limit=` | What is on hold now, newest first; `active=false` also lists holds that ended |
 | `POST /holds/{id}/lift` | `{"by": ..., "reason": ...}`: end a hold. `reason` is needed, and so is someone who may approve what it stops |
 | `GET /audit?command=&limit=` | Audit rows |

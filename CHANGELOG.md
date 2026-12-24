@@ -32,7 +32,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   run, its approval window keeps running, and a new command to a held entity or site is blocked. `POST /holds/{id}/lift`
   takes a reason and someone who may approve, and runs nothing by itself. Commands list their `holds`, both changes are in
   the audit log, and Relay hears `control.hold.placed` and `control.hold.lifted`. **When upgrading,** register the two
-  kinds at the hub.
+  kinds at the hub, and upgrade every Helm that shares a database together: an older one runs what is on hold.
 
 - `0` in the terminal console goes to another piece's, in the same browser tab, once `OPS_OS_LINKS` says where the pieces are
   (areed145/relay#193, #31). A phone's key bar has a button for it.
