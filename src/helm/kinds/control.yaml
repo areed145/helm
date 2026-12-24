@@ -13,7 +13,7 @@ kinds:
     description: One approval was added
     versions: {1: *cmd}
   - kind: control.command.rejected
-    description: An approver said no
+    description: A person said no, and why (note)
     versions: {1: *cmd}
   - kind: control.command.cancelled
     description: The requester withdrew it

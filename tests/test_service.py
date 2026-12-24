@@ -34,7 +34,7 @@ async def test_approvals(svc: HelmService) -> None:
     c = await svc.approve(c.id, "dee", roles=["owners"])
     assert c.state is CommandState.SUCCEEDED and len(calls(svc)) == 1
     with pytest.raises(CommandError):
-        await svc.reject(c.id, "bea")
+        await svc.reject(c.id, "bea", "no")
 
 
 @pytest.mark.parametrize("by", ["agent:seer", "Agent:Seer", " agent:seer", "agent", "service:dispatch", " "])
@@ -44,13 +44,27 @@ async def test_only_a_person_decides_whatever_the_policy_says(by: str) -> None:
     c = await anyone.request("ent_CCR", "lighting.step", requested_by="cat")
     for decide in (anyone.approve, anyone.reject):
         with pytest.raises(CommandError, match="person"):
-            await decide(c.id, by)
+            await decide(c.id, by, "why")
     # not even with a role that may approve
     with pytest.raises(CommandError, match="person"):
         await anyone.approve(c.id, by, roles=["owners"])
     assert anyone.get(c.id).state is CommandState.PENDING and calls(anyone) == []
     assert [e["event"] for e in anyone.audit.entries(c.id)] == ["requested"]
     assert (await anyone.approve(c.id, "dee")).state is CommandState.SUCCEEDED
+
+
+async def test_a_rejection_says_who_and_why(svc: HelmService) -> None:
+    c = await svc.request("ent_DOOR", "lock.unlock", requested_by="adam")
+    for blank in ("", "  "):
+        with pytest.raises(CommandError, match="say why"):
+            await svc.reject(c.id, "bea", blank)
+    assert svc.get(c.id).state is CommandState.PENDING
+    out = await svc.reject(c.id, "bea", " the door is stuck ")
+    assert out.state is CommandState.REJECTED and out.reasons == ["rejected by bea: the door is stuck"]
+    last = svc.audit.entries(c.id)[-1]
+    assert (last["event"], last["actor"], last["detail"]["note"]) == ("rejected", "bea", "the door is stuck")
+    sent = svc.outbox.history(c.id)[-1]
+    assert sent["actor"] == "bea" and "the door is stuck" in str(sent)
 
 
 async def test_reject_cancel_expire(svc: HelmService) -> None:
@@ -87,7 +101,7 @@ async def test_a_command_runs_once_and_a_no_during_the_checks_wins(svc: HelmServ
     async def expire() -> None:
         svc.expire(now() + timedelta(hours=2))
 
-    for cmd, no, state in ((r, lambda: svc.reject(r.id, "dee"), CommandState.REJECTED),
+    for cmd, no, state in ((r, lambda: svc.reject(r.id, "dee", "no"), CommandState.REJECTED),
                            (x, lambda: svc.cancel(x.id, "cal"), CommandState.CANCELLED), (e, expire, CommandState.EXPIRED)):
         await svc.approve(cmd.id, "adam", **owners)
         out = await asyncio.gather(svc.approve(cmd.id, "bea", **owners), no())
@@ -120,7 +134,7 @@ async def test_a_decision_on_a_command_another_helm_just_ran_is_refused(
     await svc.approve(c.id, "bea", roles=["owners"])
     with monkeypatch.context() as m:
         m.setattr(svc, "get", lambda _: stale.model_copy(deep=True))  # what a second process read just before
-        for no in (svc.approve(c.id, "dee", roles=["owners"]), svc.reject(c.id, "dee"), svc.cancel(c.id, "cal")):
+        for no in (svc.approve(c.id, "dee", roles=["owners"]), svc.reject(c.id, "dee", "no"), svc.cancel(c.id, "cal")):
             with pytest.raises(CommandError):
                 await no
     assert svc.get(c.id).state is CommandState.SUCCEEDED and len(calls(svc)) == 1

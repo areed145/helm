@@ -374,11 +374,14 @@ class HelmService:
             return await self._run(cmd, by, approved)
         return cmd
 
-    async def reject(self, command_id: str, by: str, note: str = "") -> Command:
+    async def reject(self, command_id: str, by: str, note: str) -> Command:
+        """Stop a waiting command. Any person can today (#16). ``note`` says why, for whoever asked for it."""
         self._person(by, "reject")
+        if not (note := note.strip()):
+            raise CommandError("say why: a rejection needs its reason in note")
         with self.db.transaction():
             cmd = self._pending(command_id)
-            cmd.state, cmd.reasons = CommandState.REJECTED, [f"rejected by {by}" + (f": {note}" if note else "")]
+            cmd.state, cmd.reasons = CommandState.REJECTED, [f"rejected by {by}: {note}"]
             self._save(cmd)
             self._event(cmd, "rejected", by, note=note)
         return cmd

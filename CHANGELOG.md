@@ -5,6 +5,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- A rejection needs its reason: `POST /commands/{id}/reject` with an empty `note` is refused with `409`. Who may reject hasn't changed (#35). **Before upgrading,** update Conn, whose phone page rejected without asking why.
+
 ### Fixed
 
 - An empty `HELM_TOKEN`, such as a blank line in an env file, no longer turns off the `http.token` in the config file and leaves the API open (areed145/relay#220). With no token in the file, Helm runs open as before.

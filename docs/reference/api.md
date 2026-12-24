@@ -17,7 +17,7 @@ anyone else is refused. With only the shared token, or none, they are needed and
 | `GET /commands?state=&target=&owner=&limit=` | Commands, newest first. `owner` keeps those someone has to follow |
 | `GET /commands/{id}` | One command with its audit rows. Here and in the list, a waiting command has its `holds` |
 | `POST /commands/{id}/approve` | `{"by": ..., "note": ...}` |
-| `POST /commands/{id}/reject` | `{"by": ..., "note": ...}` |
+| `POST /commands/{id}/reject` | `{"by": ..., "note": ...}`; `note` says why and is needed |
 | `POST /commands/{id}/cancel` | `{"by": ...}`, its `owner` only: who asked for it, until it is reassigned |
 | `POST /commands/{id}/reassign` | `{"to": ..., "by": ..., "from": ..., "handover_id": ...}`: give a waiting command to another person. Its owner can, or a service carrying out a handover; an agent can't. `requested_by` doesn't change |
 | `POST /holds` | `{"command_id" or "target" or "site": ..., "by": ..., "reason": ...}`: stop one waiting command, every command to an entity, or every command at a site. Any person may; `reason` is optional. What is on hold already answers with the hold it has |
@@ -36,4 +36,4 @@ anyone else is refused. With only the shared token, or none, they are needed and
 Errors: `401` for no token or one that proves nothing, `403` for a good token that may not do this or names someone
 else, `503` when the sign-in provider's keys can't be read, `404` for an unknown command, `409` for a decision that can't be made (approving your own command or one you have
 owned, approving twice, reassigning someone else's, a command that is no longer pending, an
-agent or a service approving, rejecting, holding or lifting a hold, approving what is on hold, lifting a hold without the role), `422` for a malformed request.
+agent or a service approving, rejecting, holding or lifting a hold, a rejection without its reason, approving what is on hold, lifting a hold without the role), `422` for a malformed request.

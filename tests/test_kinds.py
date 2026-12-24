@@ -78,7 +78,7 @@ async def test_a_refused_request_goes_out_later_only_while_it_still_waits() -> N
         svc = HelmService(config(), db, Refusing("control.command.requested"))
         cmd = await svc.request("ent_DOOR", "lock.unlock", requested_by="cal")
         if decided:
-            await svc.reject(cmd.id, "adam")
+            await svc.reject(cmd.id, "adam", "no")
         await svc.outbox.flush()
         assert svc.info()["refused_events"] == 1
         again, sent = await restarted(db)

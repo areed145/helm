@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, model_validator
 class CommandState(StrEnum):
     PENDING = "pending"        # waiting for approvals
     BLOCKED = "blocked"        # refused by policy, a limit or an interlock; never ran
-    REJECTED = "rejected"      # an approver said no
+    REJECTED = "rejected"      # a person said no, and why
     CANCELLED = "cancelled"    # its owner withdrew it
     EXPIRED = "expired"        # nobody approved it in time
     RUNNING = "running"        # sent to its adapter
