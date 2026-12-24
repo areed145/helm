@@ -132,6 +132,19 @@ def test_rejecting_goes_by_the_sign_ins_roles(client: Client) -> None:
     assert decide(c, cid, signed(), "reject", note="no").json()["state"] == "rejected"
 
 
+def test_own_approval_goes_by_the_sign_in(client: Client) -> None:
+    c = client()
+    door = c.app.state.service.policies.policies[0]  # type: ignore[attr-defined]
+    door.approvals, door.approvers, door.own_approval = 1, ["owners"], ["ent_DOOR"]
+    mine = ask(c, signed("adam", groups=["guests"])).json()["id"]  # an owner in the config file, but not in the sign-in
+    assert "roles" in decide(c, mine, signed("adam", groups=["guests"])).json()["detail"]
+    seers = ask(c, "seer-t").json()["id"]
+    assert decide(c, seers, "seer-t").status_code == 403
+    beas = ask(c, signed()).json()["id"]
+    assert decide(c, beas, signed("dee", groups=["guests"]), by="bea").status_code == 403
+    assert decide(c, beas, signed()).json()["approvals"][0]["by_id"] == "id-bea"
+
+
 def test_an_agents_token_never_decides(client: Client) -> None:
     c = client()
     cid = ask(c, signed()).json()["id"]
