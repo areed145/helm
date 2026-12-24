@@ -20,7 +20,7 @@ from .adapters import Adapter, AdapterError, build_adapter
 from .audit import AuditLog
 from .bus import Bus, Outbox
 from .config import Config
-from .confirm import EVERY, LOOK, judge, mark, seen
+from .confirm import EVERY, LOOK, judge, same, seen, when
 from .db import Database, dumps, iso, loads, now, parse_time
 from .holds import Held, HoldStore, cause, new_hold, on
 from .models import ActorKind, Approval, Command, CommandState, Confirmation, ConfirmState, Expected, Hold, Owner
@@ -470,6 +470,7 @@ class HelmService:
                 return cmd
             started = self._event(cmd, "started", actor, causation=cause, adapter=cmd.adapter, acts_on=cmd.acts_on)
         assert cmd.adapter is not None
+        since = now()
         try:
             result = await self.adapters[cmd.adapter].execute(cmd)
         except Exception as e:  # any adapter failure is recorded; Helm never retries a command on its own
@@ -481,9 +482,10 @@ class HelmService:
         with self.db.transaction():
             cmd.state, cmd.result = CommandState.SUCCEEDED, result
             if cmd.expected and before is not None and policy and policy.confirm:
-                heard, value = before
+                _, value = before
                 cmd.confirmation = Confirmation(expected=cmd.expected, until=now() + parse_duration(policy.confirm.within),
-                                                before=mark(value) if heard else None)
+                                                since=since, before=when(value) if value else None,
+                                                already=value is not None and same(value["value"], cmd.expected.value))
             self._save(cmd)
             succeeded = self._event(cmd, "succeeded", "helm", causation=started, result=result)
             if cmd.confirmation:

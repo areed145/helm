@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 from typing import Any
 
@@ -11,6 +12,7 @@ from pydantic import ValidationError
 
 from helm.adapters import HomeAssistantAdapter
 from helm.bus import MemoryBus
+from helm.confirm import PATIENCE, same
 from helm.db import Database, now
 from helm.models import Command, ConfirmState
 from helm.policy import Confirm
@@ -27,7 +29,7 @@ class House:
     def __init__(self, db: Database | None = None, lock: str = "unlocked", **policy: Any) -> None:
         self.bus = MemoryBus("helm", "lake")
         self.n, self.sent = 0, 0
-        self.say(lock)
+        self.say(lock, ago=600)
 
         def turn(req: httpx.Request) -> httpx.Response:
             self.sent += 1
@@ -37,9 +39,11 @@ class House:
         cfg = config(policies=[{"name": "locks", "match": {"action": "lock.*"}, **policy}])
         self.svc = HelmService(cfg, db or Database("memory"), self.bus, adapters={"house": ha})
 
-    def say(self, value: str, quality: str = "good", component: str = "lock", ref: str = "lock.front") -> None:
+    def say(self, value: str, quality: str = "good", component: str = "lock", ref: str = "lock.front",
+            ago: float = 0) -> None:
         self.n += 1
-        shown = {"value": value, "quality": quality, "ref": ref, "time": "t", "message": f"m{self.n}"}
+        shown = {"value": value, "quality": quality, "ref": ref, "message": f"m{self.n}"}
+        shown["time"] = (now() - timedelta(seconds=ago)).isoformat()
         had = (self.bus.last or {}).get("ent_DOOR") or [{"site": "lake", "entity": "ent_DOOR", "components": {}, "stale": {}}]
         had[0]["components"][component] = shown
         self.bus.last = {"ent_DOOR": had}
@@ -92,10 +96,10 @@ async def test_what_was_there_before_proves_nothing_until_time_is_up() -> None:
 @pytest.mark.parametrize("quality", ["uncertain", "bad"])
 async def test_an_old_value_that_may_not_hold_confirms_nothing(quality: str) -> None:
     house = House()
-    house.say("locked", quality)
+    house.say("locked", quality, ago=60)
     c = await house.ask()
     await house.svc.confirm(now() + LATER)
-    assert house.now(c) == (ConfirmState.UNCONFIRMED, f"lock.front was locked before, and its last value is {quality}")
+    assert house.now(c) == (ConfirmState.UNCONFIRMED, f"lock.front was last locked, and that value is {quality}")
 
 
 async def test_not_hearing_is_not_confirmed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -103,15 +107,15 @@ async def test_not_hearing_is_not_confirmed(monkeypatch: pytest.MonkeyPatch) -> 
     house.bus.last = {}
     c = await house.ask()
     await house.svc.confirm(now() + LATER)
-    assert house.now(c) == (ConfirmState.UNCONFIRMED, "Relay has no last value of lock.front")
+    assert house.now(c) == (ConfirmState.UNCONFIRMED, "Relay has no one last value of lock.front")
 
     async def away(entity: str) -> list[dict[str, Any]]:
         raise ConnectionError
 
     monkeypatch.setattr(house.bus, "state", away)
     c = await house.ask()
-    assert await house.svc.confirm() == []
-    await house.svc.confirm(now() + LATER)
+    assert await house.svc.confirm(now() + LATER) == []  # it may be back in a moment, with what happened in time
+    await house.svc.confirm(now() + LATER + PATIENCE)
     assert house.now(c) == (ConfirmState.UNCONFIRMED, "Relay did not answer")
 
 
@@ -149,3 +153,68 @@ async def test_a_restart_goes_on_watching_and_running_alone_does_not_start() -> 
     alone = House()
     alone.bus.last = None  # no Relay, so nothing to see it with
     assert (await alone.ask()).confirmation is None
+
+
+async def test_an_old_report_that_arrives_late_is_not_proof() -> None:
+    """Someone locked the door, someone unlocked it, and the link brings the first of those after the lock jammed."""
+    house = House()
+    c = await house.ask()
+    house.say("locked", ago=300)
+    assert await house.svc.confirm() == []
+    assert await house.svc.confirm(now() + LATER) == [c.id]
+    assert house.now(c) == (ConfirmState.UNCONFIRMED, "lock.front was last locked before the command, and nothing newer came")
+
+
+async def test_the_same_reading_sent_again_is_not_proof() -> None:
+    house = House(lock="locked")
+    at = house.bus.last["ent_DOOR"][0]["components"]["lock"]["time"]  # type: ignore[index]
+    c = await house.ask()
+    house.say("locked")
+    house.bus.last["ent_DOOR"][0]["components"]["lock"]["time"] = at  # type: ignore[index]
+    assert await house.svc.confirm() == []
+    await house.svc.confirm(now() + LATER)
+    assert house.now(c) == (ConfirmState.CONFIRMED, "it was already so")
+
+
+async def test_what_happened_long_after_a_command_says_nothing_about_it() -> None:
+    """Helm was down for an hour, and meanwhile someone locked the door by hand, or unlocked it again."""
+    for value in ("locked", "unlocked"):
+        house = House()
+        c = await house.ask()
+        house.say(value, ago=-3600)
+        await house.svc.confirm(now() + timedelta(hours=2))
+        assert house.now(c) == (ConfirmState.UNCONFIRMED, "Helm couldn't look in time, and lock.front has changed since")
+    house = House()
+    c = await house.ask()
+    house.say("locked", ago=-10)  # in time, though Helm looks late
+    await house.svc.confirm(now() + timedelta(hours=2))
+    assert house.now(c) == (ConfirmState.CONFIRMED, None)
+
+
+async def test_two_helms_on_one_database_settle_a_command_once() -> None:
+    db = Database("memory")
+    house = House(db)
+    other = House(db)
+    c = await house.ask()
+    for h in (house, other):
+        h.say("locked")
+    assert [await house.svc.confirm(), await other.svc.confirm()] == [[c.id], []]
+    assert [e["event"] for e in house.svc.audit.entries(c.id)].count("confirmed") == 1
+
+
+async def test_the_watcher_confirms_and_stops(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("helm.service.EVERY", 0.01)
+    house = House()
+    await house.svc.start()
+    c = await house.ask()
+    house.say("locked")
+    for _ in range(200):
+        await asyncio.sleep(0.01)
+        if house.now(c)[0] is ConfirmState.CONFIRMED:
+            break
+    await asyncio.wait_for(house.svc.stop(), 5)
+    assert house.now(c)[0] is ConfirmState.CONFIRMED
+
+
+def test_numbers_as_text_are_the_numbers() -> None:
+    assert same("40.0", 40) and same("on", "on") and not same("on", "off") and not same("1", True) and not same(None, 0)

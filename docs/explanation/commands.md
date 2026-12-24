@@ -32,8 +32,16 @@ value on Relay for what the command should have caused, and settles its `confirm
 Helm never sends an unconfirmed command again. It publishes `control.command.unconfirmed`, which a
 [Dispatch trigger](https://areed145.github.io/dispatch/) can turn into a case, so that a person looks.
 
-A value that was there before the command doesn't confirm it at once, because it may be about to change. If nothing newer
-comes in time and Relay calls that value good, the command is confirmed with `it was already so`.
+Proof is a value from after the command, by the time its source gave it: a report that a slow link brings late doesn't count. The
+clocks of Helm and the site may differ by 5 seconds. A value that was there before doesn't confirm it at once, because it may
+be about to change. If it was as asked all along, nothing newer comes in time and Relay calls it good, the command is
+confirmed with `it was already so`.
+
+A Helm that restarts picks up what it was watching. If it comes back after the deadline and the value has changed since, it says it couldn't
+look in time. While Relay doesn't answer, it goes on looking for 5 minutes past the deadline.
+
+Relay has to know the target by its Lattice id, so its bridge needs `entities`
+([how](https://areed145.github.io/relay/how-to/home-deployment/)). Without that, every command ends `unconfirmed`.
 
 `expected` says what Helm will look for, also in a preview. It comes from the adapter, or from the policy's
 [`confirm`](policies.md#confirming). It is empty when neither knows, as for a scene, and `confirmation` is then empty too. So

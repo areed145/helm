@@ -72,7 +72,9 @@ class Confirmation(BaseModel):
     state: ConfirmState = ConfirmState.WAITING
     expected: Expected
     until: datetime
-    before: str | None = Field(None, description="The last value's message before it ran; empty: none, null: not known")
+    since: datetime = Field(description="When its adapter was given the command")
+    before: datetime | None = Field(None, description="The time of the last value there was then; null: none, or not known")
+    already: bool = Field(False, description="Whether that value was as expected already")
     saw: Any | None = Field(None, description="The value last seen")
     at: datetime | None = Field(None, description="When it was confirmed, or given up on")
     why: str | None = None
