@@ -1,8 +1,8 @@
 """The terminal console: Helm's main interface for a person, opened by ``helm`` with no command and served in the
 browser at ``/`` by ``helm serve`` (:mod:`helm.terminal`).
 
-It reads a running Helm over its HTTP API. ``1`` to ``6`` switch between Home, Waiting, Commands, Policies, Setups and
-the Audit log; the highlighted row is shown in full below its table. It only shows things: nothing here asks for,
+It reads a running Helm over its HTTP API. ``1`` to ``4`` switch between Home, Commands, Policies and the Audit
+log; the highlighted row is shown in full below its table. It only shows things: nothing here asks for,
 approves or rejects a command. Built on `Textual <https://textual.textualize.io>`_, and laid out for a
 phone as well as a wide terminal.
 """
@@ -89,21 +89,10 @@ class List:
 
 
 LISTS: dict[str, List] = {
-    "waiting": List(
-        "Waiting",
-        "/commands",
-        ("action", "on", "requested_by", "reason", "approved", "on_hold", "expires"),
-        ("action", "on", "expires"),
-        "id",
-        "nothing waits for approval",
-        (("state", "pending"), ("limit", 200)),
-        C.with_on,
-        "/commands/{}",
-    ),
     "commands": List(
         "Commands",
         "/commands",
-        ("action", "on", "state", "took_effect", "requested_by", "reasons", "updated"),
+        ("action", "on", "state", "approved", "on_hold", "left", "requested_by", "took_effect", "reasons", "updated"),
         ("action", "on", "state"),
         "id",
         "no commands yet",
@@ -116,20 +105,10 @@ LISTS: dict[str, List] = {
         "/api/policies",
         ("order", "name", "action", "target", "approvals", "approvers", "interlock", "max_per_hour"),
         ("name", "action", "approvals"),
-        "name",
+        "key",
         "no policies: every command is refused",
         rows=C.in_order,
-        detail=C.policy_view,
-    ),
-    "setups": List(
-        "Setups",
-        "/api/setups",
-        ("site", "policies", "people", "by", "at"),
-        ("site", "policies"),
-        "site",
-        "no site adds anything to this node's config file",
-        rows=C.with_names,
-        detail=C.setup_view,
+        detail=lambda r: C.setup_view(r) if "setup" in r else C.policy_view(r),
     ),
     "audit": List(
         "Audit log",
@@ -144,18 +123,31 @@ LISTS: dict[str, List] = {
     ),
 }
 TABS = [HOME, *LISTS]
-AT_HOME = ("waiting", "commands")  # what Home reads
+MOVED = {"waiting": "commands", "setups": "policies"}  # tabs there used to be, and what has their rows now
+WAITING = List(
+    "Waiting",
+    "/commands",
+    ("action", "on", "requested_by", "reason", "approved", "on_hold", "expires"),
+    ("action", "on", "expires"),
+    "id",
+    "nothing waits for approval",
+    (("state", "pending"), ("limit", 200)),
+    rows=C.with_on,
+)
+AT_HOME = {"waiting": WAITING, "commands": LISTS["commands"]}  # what Home reads
 INFO_S = 60.0  # how long Home keeps what Helm says about itself: each time, Helm checks its whole audit log
 
 HELP = f"""[b {ACCENT}]Keys[/]
 
-[b]1-6[/]    a tab, by its number
+[b]1-4[/]    a tab, by its number
 [b]\\[ ][/]    the tab before, the tab after
 [b]↑ ↓[/]    move; the row is in full below
 [b]tab[/]    to the detail below, and back
 [b]/[/]      filter this tab
 [b]esc[/]    clear the filter
 [b]r[/]      refresh now
+[b]w[/]      on Commands: only those that wait
+         for approval, and all again
 [b]0[/]      go to another piece, when it is set up
 [b]q[/]      quit
 
@@ -227,6 +219,7 @@ class Rows(DataTable[Any]):
 def pane_for(title: str, tid: str) -> TabPane:
     """A list's tab: its table over the highlighted row in full."""
     keys = [Binding("slash", "app.filter", "filter"), Binding("escape", "app.unfilter", "clear", show=False)]
+    keys += [Binding("w", "app.waiting", "waiting")] if tid == "commands" else []
     kind: type[TabPane] = type("ListPane", (TabPane,), {"BINDINGS": keys})
     table = Rows(id=f"{tid}-rows", cursor_type="row", cursor_foreground_priority="renderable")
     return kind(title, Vertical(table, VerticalScroll(Static(id=f"{tid}-detail"), classes="page")), id=tid)
@@ -268,7 +261,8 @@ class HelmConsole(Switching[None]):
         self.register_theme(THEME)
         self.theme = THEME.name
         self.server = server
-        self.first_tab = tab
+        self.first_tab = MOVED.get(tab, tab)
+        self.only_waiting = tab == "waiting"
         self.splash = splash
         self.every = refresh
         self.where = self.switch_base = server.url
@@ -276,6 +270,7 @@ class HelmConsole(Switching[None]):
         self.info: Row = {}  # what Helm says about itself, for Home
         self.info_read = float("-inf")
         self.rows: dict[str, list[Row]] = {t: [] for t in LISTS}
+        self.at_home: dict[str, list[Row]] = {t: [] for t in AT_HOME}
         self.filters: dict[str, str] = {}
         self.shown: dict[str, str] = {}  # the row each detail shows, by its key
 
@@ -343,10 +338,10 @@ class HelmConsole(Switching[None]):
             self.health = await self.server.get("/healthz")
             self.where = self.sub_title = f"{self.health['site']} · read only"
             if tid == HOME:
-                lists = await asyncio.gather(*(self._list(t) for t in AT_HOME))
+                lists = await asyncio.gather(*map(self._ask, AT_HOME.values()))
                 if monotonic() - self.info_read > INFO_S:
                     self.info, self.info_read = await self.server.get("/api/info"), monotonic()
-                self.rows.update(zip(AT_HOME, lists, strict=True))
+                self.at_home = dict(zip(AT_HOME, lists, strict=True))
                 self._draw_home()
             else:
                 self.rows[tid] = await self._list(tid)
@@ -360,27 +355,40 @@ class HelmConsole(Switching[None]):
             self.say(f"{self.server.url} answers, but not as Helm does", BAD)
 
     async def _list(self, tid: str) -> list[Row]:
-        spec = LISTS[tid]
+        if tid == "commands":  # one that waits is there however many newer ones there are
+            waiting, newest = await asyncio.gather(self._ask(WAITING), self._ask(LISTS[tid]))
+            ids = {c["id"] for c in waiting}
+            return waiting + [c for c in newest if c["id"] not in ids]
+        rows = await self._ask(LISTS[tid])
+        if tid == "policies":
+            rows += C.as_policies(await self.server.get("/api/setups"))
+        return rows
+
+    async def _ask(self, spec: List) -> list[Row]:
         return spec.rows(await self.server.get(spec.path, **dict(spec.params)))
 
     # -- drawing --
     def _draw_home(self) -> None:
         if self.info:
             narrow = self.size.width < NARROW
-            lists = [(t, LISTS[t].label, LISTS[t].narrow if narrow else LISTS[t].columns) for t in AT_HOME]
-            view = C.home_view(self.size.width - 4, self.health, self.info, self.rows, lists)
+            lists = [(t, spec.label, spec.narrow if narrow else spec.columns) for t, spec in AT_HOME.items()]
+            view = C.home_view(self.size.width - 4, self.health, self.info, self.at_home, lists)
             self._base("#home-view", Static).update(view)
 
     def _visible(self, tid: str) -> dict[str, Row]:
         want = self.filters.get(tid, "").lower().split()
         key = LISTS[tid].key
-        return {str(r[key]): r for r in self.rows[tid] if all(w in C.compact(r).lower() for w in want)}
+        rows = self.rows[tid]
+        if tid == "commands" and self.only_waiting:
+            rows = [r for r in rows if r["state"] == "pending"]
+        return {str(r[key]): r for r in rows if all(w in C.compact(r).lower() for w in want)}
 
     def _draw(self, tid: str) -> None:
         """Fill the list's table, staying on the selected row, and show that row in full."""
         spec, rows = LISTS[tid], self._visible(tid)
         t = self._table(tid)
         columns = spec.narrow if self.size.width < NARROW else spec.columns
+        columns = tuple(c for c in columns if not rows or any(r.get(c) not in (None, "", []) for r in rows.values()))
         keys = list(rows)
         held = t.key or self.shown.get(tid)
         at = keys.index(held) if held in rows else min(t.cursor_row, len(keys) - 1) if held else 0
@@ -401,7 +409,8 @@ class HelmConsole(Switching[None]):
         if key is None:
             self.shown.pop(tid, None)
             self.workers.cancel_group(self, "detail")
-            view.update(C.dim("nothing matches the filter" if self.filters.get(tid) else spec.empty))
+            empty = "nothing waits for approval: w shows every command" if tid == "commands" and self.only_waiting else spec.empty
+            view.update(C.dim("nothing matches the filter" if self.filters.get(tid) else empty))
             return
         row = self._visible(tid)[key]
         if self.shown.get(tid) != key:
@@ -434,10 +443,13 @@ class HelmConsole(Switching[None]):
 
     def _summary(self, tid: str) -> None:
         if tid == HOME:
-            n = len(C.attention(self.health, self.info, self.rows)) if self.info else 0
+            n = len(C.attention(self.health, self.info, self.at_home)) if self.info else 0
             return self.say(f"{n} thing{'s' if n > 1 else ''} to look at" if n else "nothing needs you")
         total, words = len(self.rows[tid]), self.filters.get(tid)
         what = f"{len(self._visible(tid)):,} of {total:,} match {words!r}" if words else f"{total:,}"
+        if tid == "commands" and self.only_waiting:
+            match = f" match {words!r}" if words else ""
+            what = f"{len(self._visible(tid)):,} waiting{match}, of {total:,}: w shows all"
         self.say(f"{LISTS[tid].label.lower()}: {what}")
 
     # -- keys --
@@ -464,6 +476,12 @@ class HelmConsole(Switching[None]):
         self._redraw()
         self._summary(self.tab)
         self.poll()
+
+    def action_waiting(self) -> None:
+        """Show only the commands that wait for approval, or all of them again."""
+        self.only_waiting = not self.only_waiting
+        self._draw("commands")
+        self._summary("commands")
 
     def action_refresh(self) -> None:
         self.say("refreshing")

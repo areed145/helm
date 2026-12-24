@@ -85,7 +85,9 @@ async def test_every_tab_draws_its_rows_and_the_first_in_full(make: Make, size: 
             await settle(app, p)
             table = app.query_one(f"#{tab}-rows", DataTable)
             assert app.tab == tab and table.row_count == len(app.rows[tab]) > 0, tab
-            assert len(table.columns) == len(LISTS[tab].narrow if size[0] < 70 else LISTS[tab].columns), tab
+            named = [str(c.label).replace(" ", "_") for c in table.ordered_columns]
+            may = LISTS[tab].narrow if size[0] < 70 else LISTS[tab].columns
+            assert named == [c for c in may if any(r.get(c) not in (None, "", []) for r in app.rows[tab])], tab
             assert len(shown(app, f"#{tab}-detail")) > 40, tab
 
 
@@ -93,17 +95,45 @@ async def test_a_waiting_command_shows_all_a_person_decides_on(make: Make) -> No
     app = make(tab="waiting")
     async with app.run_test(size=(120, 40)) as p:
         await settle(app, p)
-        full = shown(app, "#waiting-detail")
+        full = shown(app, "#commands-detail")
         for words in ("lock.unlock", "ent_DOOR", "[/x] 7", "agent:seer", "The plumber is here", "1 of 2, from owners", "bea",
                       "approved: I can see them", "in 59 min"):  # fmt: skip
             assert words in full, words
+
+
+async def test_what_waits_comes_first_in_commands_or_alone(make: Make, busy: HelmService) -> None:
+    await busy.request("ent_NEW", "light.turn_on", requested_by="adam")
+    app = make(tab="commands")
+    async with app.run_test(size=(140, 40)) as p:
+        await settle(app, p)
+        table = app.query_one("#commands-rows", DataTable)
+        states = [r["state"] for r in app.rows["commands"]]
+        assert [bool(r["left"]) for r in app.rows["commands"]] == [True, False, False, False]
+        assert states[0] == "pending" and "pending" not in states[1:] and len(states) == 4
+        await p.press("w")
+        assert table.row_count == 1 and "1 waiting, of 4" in shown(app, "#status")
+        [waiting] = [c for c in busy.commands() if c.state == "pending"]
+        await busy.reject(waiting.id, "bea", "not today")
+        await p.press("r")
+        await settle(app, p)
+        assert table.row_count == 0 and "w shows every command" in shown(app, "#commands-detail")
+        await p.press("w")
+        assert table.row_count == 4
+
+
+@pytest.mark.parametrize(("old", "now"), [("waiting", "commands"), ("setups", "policies")])
+async def test_an_old_tab_opens_the_one_that_has_its_rows_now(make: Make, old: str, now: str) -> None:
+    app = make(tab=old)
+    async with app.run_test(size=(120, 40)) as p:
+        await settle(app, p)
+        assert app.tab == now and app.only_waiting == (old == "waiting")
 
 
 async def test_policies_are_in_the_order_they_decide_with_their_checks(make: Make) -> None:
     app = make(tab="policies")
     async with app.run_test(size=(120, 40)) as p:
         await settle(app, p)
-        assert [r["name"] for r in app.rows["policies"]] == ["locks", "thermostat", "lockout", "lights", "hewie-fans"]
+        assert [r["name"] for r in app.rows["policies"]] == ["locks", "thermostat", "lockout", "lights", "hewie-fans", "what hewie adds"]
         for words in ("at least 15, at most 26", "2 an hour"):
             await p.press("down") if words.startswith("at least") else None
             await settle(app, p)
@@ -111,6 +141,9 @@ async def test_policies_are_in_the_order_they_decide_with_their_checks(make: Mak
         await p.press("down")
         await settle(app, p)
         assert "plant in maintenance" in shown(app, "#policies-detail")
+        app.query_one("#policies-rows", DataTable).move_cursor(row=5)
+        await settle(app, p)
+        assert "hewie-fans" in shown(app, "#policies-detail") and "service:deploy" in shown(app, "#policies-detail")
 
 
 async def test_no_key_changes_anything(make: Make, busy: HelmService) -> None:
@@ -127,7 +160,7 @@ async def test_no_key_changes_anything(make: Make, busy: HelmService) -> None:
     before, ran = busy.audit.verify(), len(calls(busy))
     async with app.run_test(size=(120, 40)) as p:
         await settle(app, p)
-        for tab in "123456":
+        for tab in "1234":
             for key in "abcdefghijklmnopstuvwxyz":
                 await p.press(tab, key, "enter", "escape")
             assert len(app.screen_stack) == 1
@@ -143,7 +176,7 @@ async def test_the_audit_log_is_newest_first_and_a_break_is_said(make: Make, bus
     async with app.run_test(size=(120, 60)) as p:
         await settle(app, p)
         assert "broken at row 2" in shown(app, "#home-view")
-        await p.press("6")
+        await p.press("4")
         await settle(app, p)
         seqs = [r["seq"] for r in app.rows["audit"]]
         assert seqs == sorted(seqs, reverse=True) and app.rows["audit"][0]["event"] == "setup_changed"
@@ -169,7 +202,7 @@ async def test_a_text_with_lines_of_its_own_cant_pass_for_the_consoles(make: Mak
     app = make(tab="waiting")
     async with app.run_test(size=(120, 40)) as p:
         await settle(app, p)
-        full = shown(app, "#waiting-detail")
+        full = shown(app, "#commands-detail")
         assert "lock.lock" in full and '"ok\\napprovals  2 of 2' in full and "\x1b[2J" not in full
 
 
@@ -222,7 +255,7 @@ def test_helm_with_no_command_opens_the_console(monkeypatch: pytest.MonkeyPatch)
     assert seen[0].server.http.headers["authorization"] == "Bearer t"
     with pytest.raises(SystemExit, match="no tab 'x'"):
         cli.main(["--tab", "x"])
-    assert TABS[0] == "home"
+    assert TABS == ["home", "commands", "policies", "audit"]
 
 
 @pytest.mark.parametrize("http", [{"console": False}, {"callers": [{"name": "agent:seer", "token": "s"}]}])

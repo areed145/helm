@@ -10,7 +10,7 @@ machine's port in the config), with `HELM_TOKEN` as its token. It only shows thi
 
 | Option | Means |
 |---|---|
-| `--tab waiting` | Open on that tab: `home`, `waiting`, `commands`, `policies`, `setups` or `audit` |
+| `--tab commands` | Open on that tab: `home`, `commands`, `policies` or `audit`. `waiting` opens Commands with only those that wait for approval |
 | `--no-splash` | Skip the banner |
 
 | Command | Does |
