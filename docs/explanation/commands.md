@@ -55,7 +55,8 @@ Helm checks limits and interlocks **again** (time has passed) and runs the comma
 end of its window during those checks still stops it, and it is handed to its adapter at most once.
 
 **A rejection needs its reason.** The command's `reasons`, the audit log and the event on Relay all say who rejected it
-and why. `approvers` isn't checked for a rejection today, so any person can make one.
+and why. Only someone who could approve the command can reject it, because a no takes the decision from whoever has it. Its owner can
+cancel it, and anyone else can put it [on hold](#holds).
 
 Agents get no approve tool over MCP, and Helm refuses an agent's or a service's approval over HTTP too: approving is
 for people. With [sign-in](../how-to/sign-in.md), "the requester" and "distinct people" rest on who signed in, not on a

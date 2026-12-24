@@ -17,7 +17,7 @@ anyone else is refused. With only the shared token, or none, they are needed and
 | `GET /commands?state=&target=&owner=&limit=` | Commands, newest first. `owner` keeps those someone has to follow |
 | `GET /commands/{id}` | One command with its audit rows. Here and in the list, a waiting command has its `holds`, and one that ran its `confirmation` |
 | `POST /commands/{id}/approve` | `{"by": ..., "note": ...}` |
-| `POST /commands/{id}/reject` | `{"by": ..., "note": ...}`; `note` says why and is needed |
+| `POST /commands/{id}/reject` | `{"by": ..., "note": ...}`; `note` says why and is needed. Only someone who could approve it may |
 | `POST /commands/{id}/cancel` | `{"by": ...}`, its `owner` only: who asked for it, until it is reassigned |
 | `POST /commands/{id}/reassign` | `{"to": ..., "by": ..., "from": ..., "handover_id": ...}`: give a waiting command to another person. Its owner can, or a service carrying out a handover; an agent can't. `requested_by` doesn't change |
 | `POST /holds` | `{"command_id" or "target" or "site": ..., "by": ..., "reason": ...}`: stop one waiting command, every command to an entity, or every command at a site. Any person may; `reason` is optional. Each person's hold is their own, and all of them have to be lifted; the same person asking twice gets the hold they have |
