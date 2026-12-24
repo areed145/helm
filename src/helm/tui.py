@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from time import monotonic
 from typing import Any, TypeVar
 
@@ -134,7 +134,8 @@ WAITING = List(
     (("state", "pending"), ("limit", 200)),
     rows=C.with_on,
 )
-AT_HOME = {"waiting": WAITING, "commands": LISTS["commands"]}  # what Home reads
+FEW = ("action", "on", "state", "took_effect", "reasons", "updated")  # what a command says on Home: its own row says the rest
+AT_HOME = {"waiting": WAITING, "commands": replace(LISTS["commands"], columns=FEW)}  # what Home reads
 INFO_S = 60.0  # how long Home keeps what Helm says about itself: each time, Helm checks its whole audit log
 
 HELP = f"""[b {ACCENT}]Keys[/]
@@ -267,6 +268,7 @@ class HelmConsole(Switching[None]):
         self.every = refresh
         self.where = self.switch_base = server.url
         self.health: Row = {}
+        self.missing = ""  # what the last read couldn't get, when the rest is shown
         self.info: Row = {}  # what Helm says about itself, for Home
         self.info_read = float("-inf")
         self.rows: dict[str, list[Row]] = {t: [] for t in LISTS}
@@ -334,6 +336,7 @@ class HelmConsole(Switching[None]):
             await asyncio.sleep(self.every)
 
     async def _read(self, tid: str) -> None:
+        self.missing = ""
         try:
             self.health = await self.server.get("/healthz")
             self.where = self.sub_title = f"{self.health['site']} · read only"
@@ -347,6 +350,8 @@ class HelmConsole(Switching[None]):
                 self.rows[tid] = await self._list(tid)
                 self._draw(tid)
             self._summary(tid)
+            if self.missing:
+                self.say(self.missing, BAD)
         except NoMatches:  # the console was closed while Helm was answering
             return
         except Unreachable as e:
@@ -361,7 +366,10 @@ class HelmConsole(Switching[None]):
             return waiting + [c for c in newest if c["id"] not in ids]
         rows = await self._ask(LISTS[tid])
         if tid == "policies":
-            rows += C.as_policies(await self.server.get("/api/setups"))
+            try:
+                rows += C.as_policies(await self.server.get("/api/setups"))
+            except Unreachable as e:  # the policies were read, so they are shown
+                self.missing = f"what each site adds isn't here: {e}"
         return rows
 
     async def _ask(self, spec: List) -> list[Row]:
@@ -388,7 +396,9 @@ class HelmConsole(Switching[None]):
         spec, rows = LISTS[tid], self._visible(tid)
         t = self._table(tid)
         columns = spec.narrow if self.size.width < NARROW else spec.columns
-        columns = tuple(c for c in columns if not rows or any(r.get(c) not in (None, "", []) for r in rows.values()))
+        if tid == "commands" and self.only_waiting and self.size.width < NARROW:
+            columns = WAITING.narrow  # they are all pending: how long is left says more
+        columns = C.with_something(columns, rows.values())
         keys = list(rows)
         held = t.key or self.shown.get(tid)
         at = keys.index(held) if held in rows else min(t.cursor_row, len(keys) - 1) if held else 0

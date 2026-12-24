@@ -15,7 +15,7 @@ from textual.widgets import DataTable, Static
 
 from helm import cli, console, tui
 from helm.app import create_app
-from helm.console import Server
+from helm.console import Server, Unreachable
 from helm.service import HelmService
 from helm.setups import Setup
 from helm.tui import LISTS, TABS, HelmConsole, Help
@@ -127,6 +127,40 @@ async def test_an_old_tab_opens_the_one_that_has_its_rows_now(make: Make, old: s
     async with app.run_test(size=(120, 40)) as p:
         await settle(app, p)
         assert app.tab == now and app.only_waiting == (old == "waiting")
+
+
+async def test_policies_show_when_what_the_sites_add_cant_be_read(make: Make, monkeypatch: pytest.MonkeyPatch) -> None:
+    app = make(tab="policies")
+    real = app.server.get
+
+    async def get(path: str, **kw: Any) -> Any:
+        if path == "/api/setups":
+            raise Unreachable("no such page")
+        return await real(path, **kw)
+
+    monkeypatch.setattr(app.server, "get", get)
+    async with app.run_test(size=(120, 40)) as p:
+        await settle(app, p)
+        assert app.query_one("#policies-rows", DataTable).row_count == 5
+        assert "what each site adds isn't here: no such page" in shown(app, "#status")
+
+
+async def test_home_keeps_each_state_whole_at_80_columns(make: Make) -> None:
+    app = make()
+    async with app.run_test(size=(80, 60)) as p:
+        await settle(app, p)
+        con = Console(width=76)
+        with con.capture() as got:
+            con.print(app.query_one("#home-view", Static).content)
+        assert all(w in got.get() for w in ("pending", "blocked", "succeeded")), got.get()
+        assert "on hold" not in got.get()  # empty in every row
+
+
+async def test_a_phone_says_how_long_what_waits_has_left(make: Make) -> None:
+    app = make(tab="waiting")
+    async with app.run_test(size=(48, 34)) as p:
+        await settle(app, p)
+        assert [str(c.label) for c in app.query_one("#commands-rows", DataTable).ordered_columns] == ["action", "on", "expires"]
 
 
 async def test_policies_are_in_the_order_they_decide_with_their_checks(make: Make) -> None:

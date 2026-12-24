@@ -9,6 +9,7 @@ means state.
 from __future__ import annotations
 
 import json
+from collections.abc import Collection, Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -399,6 +400,11 @@ def attention(health: Row, info: Row, rows: dict[str, list[Row]]) -> list[Text]:
     return out
 
 
+def with_something(columns: Iterable[str], rows: Collection[Row]) -> tuple[str, ...]:
+    """The columns that say something in at least one of the rows. All of them when there are no rows."""
+    return tuple(c for c in columns if not rows or any(r.get(c) not in (None, "", []) for r in rows))
+
+
 def home_view(width: int, health: Row, info: Row, rows: dict[str, list[Row]],
               lists: list[tuple[str, str, tuple[str, ...]]]) -> RenderableType:  # fmt: skip
     """What needs a person, then the first rows of ``lists`` (each a name, a title and the columns to show), then this Helm."""
@@ -410,6 +416,7 @@ def home_view(width: int, health: Row, info: Row, rows: dict[str, list[Row]],
         if not rows[name]:
             out.append(dim("nothing"))
             continue
+        columns = with_something(columns, rows[name][:5])
         t = table(*columns)
         for r in rows[name][:5]:
             cells = [cell(c, r.get(c)) for c in columns]
