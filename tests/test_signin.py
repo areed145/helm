@@ -124,6 +124,14 @@ def test_nobody_acts_as_someone_else(client: Client) -> None:
     assert own.status_code == 409 and "own command" in own.json()["detail"]
 
 
+def test_rejecting_goes_by_the_sign_ins_roles(client: Client) -> None:
+    c = client()
+    cid = ask(c, "seer-t").json()["id"]
+    refused = decide(c, cid, signed("adam", groups=["guests"]), "reject", note="no")
+    assert refused.status_code == 409 and "roles" in refused.json()["detail"]
+    assert decide(c, cid, signed(), "reject", note="no").json()["state"] == "rejected"
+
+
 def test_an_agents_token_never_decides(client: Client) -> None:
     c = client()
     cid = ask(c, signed()).json()["id"]

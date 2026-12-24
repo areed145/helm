@@ -10,7 +10,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - The terminal console has 4 tabs instead of 6: Home, Commands, Policies and Audit log. Commands lists what waits for approval first,
   and `w` shows only that. Policies has what each site adds. A column that is empty in every row is left out. `--tab` and addresses
   with the old names open the tab that has their rows now (#41).
-- A rejection needs its reason: `POST /commands/{id}/reject` with an empty `note` is refused with `409`. Who may reject hasn't changed (#35). **Before upgrading,** update Conn, whose phone page rejected without asking why.
+- Only someone who could approve a command can reject it: a person with one of the policy's `approvers` roles who didn't ask for it
+  and hasn't had it handed to them (#16). With no `approvers`, that is anyone else. Its owner can still cancel it, and anyone can put it on hold. **Before upgrading,** update Conn, so that people can pause.
+- A rejection needs its reason: `POST /commands/{id}/reject` with an empty `note` is refused with `409` (#35). **Before upgrading,** update Conn, whose phone page rejected without asking why.
 
 ### Fixed
 
