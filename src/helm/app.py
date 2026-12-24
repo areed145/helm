@@ -215,7 +215,7 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
     @app.post("/commands/{command_id}/reject")
     async def reject(who: Decider, command_id: str, body: DecisionIn) -> dict[str, Any]:
         by = who.named(body.by, "by")
-        return await call(lambda: svc.reject(command_id, by, body.note))
+        return await call(lambda: svc.reject(command_id, by, body.note, roles=who.roles, by_id=who.id))
 
     @app.post("/commands/{command_id}/cancel")
     async def cancel(who: Requester, command_id: str, body: DecisionIn) -> dict[str, Any]:

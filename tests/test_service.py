@@ -67,6 +67,18 @@ async def test_a_rejection_says_who_and_why(svc: HelmService) -> None:
     assert sent["actor"] == "bea" and "the door is stuck" in str(sent)
 
 
+async def test_only_someone_who_could_approve_a_command_rejects_it(svc: HelmService) -> None:
+    """A no from someone who couldn't say yes would take the decision from whoever has it (#16)."""
+    c = await svc.request("ent_DOOR", "lock.lock", requested_by="adam")
+    for who, why in (("cal", "needs one of the roles.*Anyone can put it on hold"),
+                     ("adam", "the requester can't approve.*you can cancel it")):
+        with pytest.raises(CommandError, match=f"can reject it: .*{why}"):
+            await svc.reject(c.id, who, "no")
+    assert svc.get(c.id).state is CommandState.PENDING
+    await svc.hold("cal", command_id=c.id)  # what cal does instead
+    assert (await svc.reject(c.id, "dee", "no", roles=["owners"])).state is CommandState.REJECTED
+
+
 async def test_reject_cancel_expire(svc: HelmService) -> None:
     a = await svc.request("ent_DOOR", "lock.lock", requested_by="adam")
     assert (await svc.reject(a.id, "bea", "not now")).state is CommandState.REJECTED
@@ -101,7 +113,7 @@ async def test_a_command_runs_once_and_a_no_during_the_checks_wins(svc: HelmServ
     async def expire() -> None:
         svc.expire(now() + timedelta(hours=2))
 
-    for cmd, no, state in ((r, lambda: svc.reject(r.id, "dee", "no"), CommandState.REJECTED),
+    for cmd, no, state in ((r, lambda: svc.reject(r.id, "dee", "no", **owners), CommandState.REJECTED),
                            (x, lambda: svc.cancel(x.id, "cal"), CommandState.CANCELLED), (e, expire, CommandState.EXPIRED)):
         await svc.approve(cmd.id, "adam", **owners)
         out = await asyncio.gather(svc.approve(cmd.id, "bea", **owners), no())
@@ -134,7 +146,8 @@ async def test_a_decision_on_a_command_another_helm_just_ran_is_refused(
     await svc.approve(c.id, "bea", roles=["owners"])
     with monkeypatch.context() as m:
         m.setattr(svc, "get", lambda _: stale.model_copy(deep=True))  # what a second process read just before
-        for no in (svc.approve(c.id, "dee", roles=["owners"]), svc.reject(c.id, "dee", "no"), svc.cancel(c.id, "cal")):
+        for no in (svc.approve(c.id, "dee", roles=["owners"]), svc.reject(c.id, "dee", "no", roles=["owners"]),
+                   svc.cancel(c.id, "cal")):
             with pytest.raises(CommandError):
                 await no
     assert svc.get(c.id).state is CommandState.SUCCEEDED and len(calls(svc)) == 1
