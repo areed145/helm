@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 from rich import box
 from rich.console import Group, RenderableType
+from rich.style import Style
 from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
@@ -378,25 +379,25 @@ def chain_words(audit: Row) -> Text:
     return Text(f"broken at row {audit.get('broken_at')}: it was edited, or rows are missing", style=BAD)
 
 
-def attention(health: Row, info: Row, rows: dict[str, list[Row]]) -> list[Text]:
-    """What needs a person, worst first. Empty when nothing does."""
-    out: list[Text] = []
+def attention(health: Row, info: Row, rows: dict[str, list[Row]]) -> list[tuple[str, Text]]:
+    """What needs a person, worst first, each with the list to open for it, if one has it. Empty when nothing does."""
+    out: list[tuple[str, Text]] = []
     if not info["audit"].get("ok"):
-        out.append(Text.assemble("the audit log is ", chain_words(info["audit"])))
+        out.append(("audit", Text.assemble("the audit log is ", chain_words(info["audit"]), style=BAD)))
     if info.get("relay") and not health.get("relay"):
-        out.append(Text("not connected to Relay: nobody hears about commands", style=BAD))
+        out.append(("", Text("not connected to Relay: nobody hears about commands", style=BAD)))
     if health.get("detail"):
-        out.append(Text(str(health["detail"]), style=BAD))
+        out.append(("", Text(str(health["detail"]), style=BAD)))
     today = [c for c in rows["commands"] if (m := moment(c["updated"])) and datetime.now(UTC) - m < timedelta(days=1)]
     for state in ("failed", "blocked"):
         if n := sum(1 for c in today if c["state"] == state):
-            out.append(Text(f"{many(n, 'command', 'commands')} {state} in the last day", style=BAD))
-    if on := int(info.get("holds") or 0):
-        out.append(Text(f"{many(on, 'hold is', 'holds are')} on, so some commands can't run", style=WARN))
+            out.append(("commands", Text(f"{many(n, 'command', 'commands')} {state} in the last day", style=BAD)))
     if n := sum(1 for c in today if (c.get("confirmation") or {}).get("state") == "unconfirmed"):
-        out.append(Text(f"{many(n, 'command', 'commands')} not seen to take effect in the last day", style=BAD))
+        out.append(("commands", Text(f"{many(n, 'command', 'commands')} not seen to take effect in the last day", style=BAD)))
+    if on := int(info.get("holds") or 0):
+        out.append(("", Text(f"{many(on, 'hold is', 'holds are')} on, so some commands can't run", style=WARN)))
     if n := len(rows["waiting"]):
-        out.append(Text(many(n, "command waits for approval", "commands wait for approval"), style=WARN))
+        out.append(("waiting", Text(many(n, "command waits for approval", "commands wait for approval"), style=WARN)))
     return out
 
 
@@ -405,12 +406,19 @@ def with_something(columns: Iterable[str], rows: Collection[Row]) -> tuple[str, 
     return tuple(c for c in columns if not rows or any(r.get(c) not in (None, "", []) for r in rows))
 
 
+def looks(todo: Iterable[tuple[str, Text]]) -> list[RenderableType]:
+    """What needs a person, a line each. One that a list has is a link to it, in a link's own color."""
+    out: list[RenderableType] = []
+    for name, says in todo:
+        go = Style(meta={"@click": f"app.look({name!r})"}) if name else Style.parse(str(says.style))
+        out.append(Text.assemble(("● ", str(says.style)), (says.plain, go)))
+    return out or [Text("nothing", style=GOOD)]
+
+
 def home_view(width: int, health: Row, info: Row, rows: dict[str, list[Row]],
               lists: list[tuple[str, str, tuple[str, ...]]]) -> RenderableType:  # fmt: skip
     """What needs a person, then the first rows of ``lists`` (each a name, a title and the columns to show), then this Helm."""
-    todo: list[RenderableType] = [Text.assemble(("• ", DIM), t) for t in attention(health, info, rows)]
-    top: list[RenderableType] = [] if width < NARROW else [banner(width), Text("")]  # a phone saw it at the start
-    out: list[RenderableType] = [*top, heading("Needs a look"), *(todo or [Text("nothing", style=GOOD)])]
+    out: list[RenderableType] = [heading("Needs a look"), *looks(attention(health, info, rows))]
     for name, title, columns in lists:
         out += [Text(""), Text.assemble((title, f"bold {ACCENT}"), (f"  {len(rows[name])}", DIM))]
         if not rows[name]:

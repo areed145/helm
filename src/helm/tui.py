@@ -453,7 +453,9 @@ class HelmConsole(Switching[None]):
 
     def _summary(self, tid: str) -> None:
         if tid == HOME:
-            n = len(C.attention(self.health, self.info, self.at_home)) if self.info else 0
+            if not self.info:
+                return self.say("asking Helm")
+            n = len(C.attention(self.health, self.info, self.at_home))
             return self.say(f"{n} thing{'s' if n > 1 else ''} to look at" if n else "nothing needs you")
         total, words = len(self.rows[tid]), self.filters.get(tid)
         what = f"{len(self._visible(tid)):,} of {total:,} match {words!r}" if words else f"{total:,}"
@@ -469,6 +471,13 @@ class HelmConsole(Switching[None]):
     def action_tab(self, name: str) -> None:
         self._base("#tabs", TabbedContent).active = name
         self._focus()
+
+    def action_look(self, name: str) -> None:
+        """Open the tab that has the rows a line on Home is about."""
+        if name in ("waiting", "commands"):
+            self.only_waiting = name == "waiting"
+        self.filters.pop(tid := MOVED.get(name, name), None)  # it could hide the very rows the line is about
+        self.action_tab(tid)
 
     def action_tab_at(self, i: int) -> None:
         if i <= len(TABS):
