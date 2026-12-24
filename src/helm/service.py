@@ -20,9 +20,10 @@ from .adapters import Adapter, AdapterError, build_adapter
 from .audit import AuditLog
 from .bus import Bus, Outbox
 from .config import Config
+from .confirm import EVERY, LOOK, judge, mark, seen
 from .db import Database, dumps, iso, loads, now, parse_time
 from .holds import Held, HoldStore, cause, new_hold, on
-from .models import ActorKind, Approval, Command, CommandState, Hold, Owner
+from .models import ActorKind, Approval, Command, CommandState, Confirmation, ConfirmState, Expected, Hold, Owner
 from .policy import Policies, Policy
 from .reach import LatticeNames, LatticeSites, SiteFinder
 from .settings import TOKEN, parse_duration
@@ -40,7 +41,11 @@ CREATE TABLE IF NOT EXISTS helm_commands (
   created TEXT NOT NULL,
   expires TEXT
 );
-CREATE INDEX IF NOT EXISTS helm_commands_state ON helm_commands (state, created)
+CREATE INDEX IF NOT EXISTS helm_commands_state ON helm_commands (state, created);
+CREATE TABLE IF NOT EXISTS helm_unconfirmed (
+  command_id TEXT PRIMARY KEY,
+  succeeded  TEXT NOT NULL
+)
 """
 
 
@@ -83,6 +88,7 @@ class HelmService:
     async def start(self) -> None:
         self._tasks.append(asyncio.create_task(self.connect(), name="helm-connect"))
         self._tasks.append(asyncio.create_task(self._sweeper(), name="helm-expiry"))
+        self._tasks.append(asyncio.create_task(self._watcher(), name="helm-confirm"))
 
     async def connect(self) -> None:
         await self.bus.start()
@@ -103,6 +109,14 @@ class HelmService:
             await asyncio.sleep(every)
             with contextlib.suppress(Exception):
                 self.expire()
+
+    async def _watcher(self) -> None:
+        while True:
+            await asyncio.sleep(EVERY)
+            try:
+                await self.confirm()
+            except Exception:
+                log.exception("could not check whether commands took effect")
 
     async def stop(self) -> None:
         for t in self._tasks:
@@ -275,15 +289,18 @@ class HelmService:
         cmd = self._new(target, action, params, requested_by, "", None, None)
         policy, reasons = await self._evaluate(cmd, now())
         would: dict[str, Any] | None = None
+        expected: Expected | None = None
         if cmd.adapter:
             try:
                 would = await self.adapters[cmd.adapter].dry_run(cmd)
+                expected = self._expected(policy, would)
             except AdapterError as e:
                 reasons.append(str(e))
         self.audit.append(cmd.id, requested_by, "previewed", {"target": target, "action": action,
                                                               "params": cmd.params, "reasons": reasons})
         return {"allowed": not reasons, "reasons": reasons, "policy": policy.name if policy else None,
-                "approvals_needed": policy.approvals if policy else None, "adapter": cmd.adapter, "would": would}
+                "approvals_needed": policy.approvals if policy else None, "adapter": cmd.adapter, "would": would,
+                "expected": expected.model_dump(mode="json") if expected else None}
 
     async def request(self, target: str, action: str, params: dict[str, Any] | None = None, *, requested_by: str,
                       reason: str = "", case_id: str | None = None, correlation: str | None = None,
@@ -297,8 +314,10 @@ class HelmService:
         policy, reasons = await self._evaluate(cmd, at)
         if cmd.adapter:
             try:
-                found = (await self.adapters[cmd.adapter].dry_run(cmd) or {}).get("acts_on")
+                would = await self.adapters[cmd.adapter].dry_run(cmd) or {}
+                found = would.get("acts_on")
                 cmd.acts_on = None if found is None else str(found)
+                cmd.expected = self._expected(policy, would)
             except AdapterError as e:
                 reasons.append(str(e))
         if policy:
@@ -433,8 +452,9 @@ class HelmService:
 
         The checks wait on others, and meanwhile the command can be approved once more, rejected, cancelled or expired.
         So whoever moves it out of ``pending`` first decides, and it reaches its adapter at most once."""
+        before = await self._look(cmd)
         held = await self.held(cmd)
-        _, reasons = await self._evaluate(cmd, now(), held)
+        policy, reasons = await self._evaluate(cmd, now(), held)
         with self.db.transaction():
             locked = self._lock(cmd.id)
             cmd = self.get(cmd.id)  # with any approval that came in meanwhile
@@ -460,9 +480,61 @@ class HelmService:
             return cmd
         with self.db.transaction():
             cmd.state, cmd.result = CommandState.SUCCEEDED, result
+            if cmd.expected and before is not None and policy and policy.confirm:
+                heard, value = before
+                cmd.confirmation = Confirmation(expected=cmd.expected, until=now() + parse_duration(policy.confirm.within),
+                                                before=mark(value) if heard else None)
             self._save(cmd)
-            self._event(cmd, "succeeded", "helm", causation=started, result=result)
+            succeeded = self._event(cmd, "succeeded", "helm", causation=started, result=result)
+            if cmd.confirmation:
+                self.db.execute("INSERT INTO helm_unconfirmed (command_id, succeeded) VALUES (?, ?)", (cmd.id, succeeded))
         return cmd
+
+    # -- whether it took effect ------------------------------------------------------------------------------
+    @staticmethod
+    def _expected(policy: Policy | None, would: dict[str, Any] | None) -> Expected | None:
+        """What should be seen once a command took effect: the policy's word for it, or else its adapter's."""
+        if policy is None or not policy.confirm:
+            return None
+        if policy.confirm.component:
+            return Expected(component=policy.confirm.component, value=policy.confirm.value)
+        given = (would or {}).get("expected")
+        return Expected.model_validate(given) if given else None
+
+    async def _look(self, cmd: Command) -> tuple[bool, dict[str, Any] | None] | None:
+        """Whether Relay answered, and the last value that shows what a command does. None when there is nothing to look
+        for, or no Relay to ask."""
+        if cmd.expected is None:
+            return None
+        try:
+            states = await asyncio.wait_for(self.bus.state(cmd.target), LOOK)
+        except Exception as e:
+            log.warning("no last value of %s: Relay did not answer (%s)", cmd.target, type(e).__name__)
+            return False, None
+        return None if states is None else (True, seen(states, cmd.expected))
+
+    async def confirm(self, at: datetime | None = None) -> list[str]:
+        """Look once whether each command that just ran took effect. Returns those that are settled, either way. What
+        was being watched when Helm stopped is picked up again."""
+        waiting = [(self.get(r["command_id"]), r["succeeded"])
+                   for r in self.db.query("SELECT command_id, succeeded FROM helm_unconfirmed")]
+        looks = await asyncio.gather(*(self._look(c) for c, _ in waiting))
+        out: list[str] = []
+        for (cmd, succeeded), look in zip(waiting, looks, strict=True):
+            assert cmd.confirmation is not None
+            heard, value = look or (False, None)
+            cmd.confirmation = judge(cmd.confirmation, value, heard, at or now())
+            if cmd.confirmation.state is ConfirmState.WAITING:
+                continue
+            with self.db.transaction():
+                if not self.db.execute("DELETE FROM helm_unconfirmed WHERE command_id = ?", (cmd.id,)):
+                    continue  # another Helm on this database settled it
+                self._save(cmd)
+                c = cmd.confirmation
+                self._event(cmd, c.state.value, "helm", causation=succeeded, expected=c.expected.model_dump(exclude_none=True),
+                            saw=c.saw, **({"why": c.why} if c.why else {}))
+            out.append(cmd.id)
+        return out
 
     # -- holds -----------------------------------------------------------------------------------------------
     async def held(self, cmd: Command) -> Held:

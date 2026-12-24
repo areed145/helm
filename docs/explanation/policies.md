@@ -58,6 +58,27 @@ can't be found, or Relay or Lattice not answering. Helm's own site needs no link
 
 Planned: an interlock that reads current equipment state from Relay (the door is open, the pump is running).
 
+## Confirming
+
+How Helm sees that a command [took effect](commands.md#did-it-take-effect). By default it looks for what the adapter expects,
+for 30 seconds.
+
+```yaml
+policies:
+  - name: locks
+    match: {action: "lock.lock"}
+    confirm: {within: 1m}                                  # what the adapter expects, given longer
+  - name: pump
+    match: {action: "switch.turn_on", target: "lt-01jpump"}
+    confirm: {component: power, value: "on", within: 2m}   # a better witness: another component of the same entity
+  - name: scenes
+    match: {action: "scene.*"}
+    confirm: false                                         # nothing to look for
+```
+
+`component` is one of the target's components in Relay's last values. Put `on` and `off` in quotes: YAML reads them bare as
+true and false.
+
 ## Rate limits
 
 `max_per_hour` counts commands with the same target and action that ran in the last hour.

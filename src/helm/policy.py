@@ -21,14 +21,15 @@ from __future__ import annotations
 
 from datetime import datetime, time
 from fnmatch import fnmatchcase
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .bus import Bus
 from .models import Command
 from .plugins import load
 from .reach import SiteFinder, SiteReachable
+from .settings import parse_duration
 
 
 class Match(BaseModel):
@@ -50,6 +51,25 @@ class Limit(BaseModel):
     required: bool = False
 
 
+class Confirm(BaseModel):
+    """How to see that a command took effect. ``component`` and ``value`` replace what the adapter expects."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    within: str = "30s"
+    component: str | None = None
+    value: Any | None = None
+
+    @model_validator(mode="after")
+    def _whole(self) -> Confirm:
+        parse_duration(self.within)
+        if (self.component is None) != (self.value is None):
+            raise ValueError("confirm needs component and value together, or neither")
+        if isinstance(self.value, bool):  # YAML reads a bare on as true, and nothing would ever match it
+            raise ValueError("confirm.value is true or false: put on, off, yes or no in quotes")
+        return self
+
+
 class Policy(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -61,6 +81,7 @@ class Policy(BaseModel):
     interlocks: list[dict[str, Any]] = Field(default_factory=list)
     max_per_hour: int | None = Field(None, ge=1)
     expires: str = "1h"
+    confirm: Confirm | Literal[False] = Field(default_factory=Confirm)
 
 
 class Interlock(Protocol):

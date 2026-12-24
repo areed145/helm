@@ -50,7 +50,7 @@ lattice:                                 # asked which site a target is at, by t
 |---|---|
 | `name` | Who it is, and by its prefix what: `agent:seer`, `service:conn`, or a person's plain name |
 | `token` | Its token. A caller whose variable is unset can't get in, and Helm's log says so |
-| `may` | `request` (preview, request, cancel its own) and `decide` (approve, reject). Default: a person has both, anyone else `request`. Everyone may read. `setup` ([changing what a site adds](../how-to/set-up-a-site.md)) is never given unless named. `decide` for an agent or a service, and `setup` for an agent, are configuration errors |
+| `may` | `request` (preview, request, cancel its own) and `decide` (approve, reject, call and lift holds). Default: a person has both, anyone else `request`. Everyone may read. `setup` ([changing what a site adds](../how-to/set-up-a-site.md)) is never given unless named. `decide` for an agent or a service, and `setup` for an agent, are configuration errors |
 
 `sign_in` accepts tokens that an OpenID Connect provider issued to a person:
 

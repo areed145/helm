@@ -37,7 +37,8 @@ class Adapter(Protocol):
 
     async def dry_run(self, cmd: Command) -> dict[str, Any]:
         """What ``execute`` would do, without doing it. Raise ``AdapterError`` if it could not. With ``acts_on``, Helm
-        keeps what the target was found to be on the command, for ``execute`` to compare and for who approves it."""
+        keeps what the target was found to be on the command, for ``execute`` to compare and for who approves it. With
+        ``expected``, a ``value`` and the ``ref`` or ``component`` that shows it, Helm watches Relay for it afterwards."""
         ...
 
     async def execute(self, cmd: Command) -> dict[str, Any]: ...
@@ -74,6 +75,16 @@ _NAME = re.compile(r"[a-z0-9_]+")
 _ENTITY = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
 # what Home Assistant takes in a service call as the things to act on
 _TARGETS = ("entity_id", "device_id", "area_id", "floor_id", "label_id")
+
+
+# what an entity's state is once a service took effect. A service that isn't here can't be confirmed without the policy.
+_AFTER = {
+    **{f"{d}.{s}": v for d in ("light", "switch", "fan", "input_boolean", "siren", "humidifier")
+       for s, v in (("turn_on", "on"), ("turn_off", "off"))},
+    "lock.lock": "locked", "lock.unlock": "unlocked",
+    "cover.open_cover": "open", "cover.close_cover": "closed",
+    "valve.open_valve": "open", "valve.close_valve": "closed",
+}  # fmt: skip
 
 
 class HomeAssistantAdapter:
@@ -130,7 +141,11 @@ class HomeAssistantAdapter:
 
     async def dry_run(self, cmd: Command) -> dict[str, Any]:
         path, body = await self._request(cmd)
-        return {"would": f"POST {self.url}{path}", "body": body, "acts_on": body["entity_id"]}
+        out = {"would": f"POST {self.url}{path}", "body": body, "acts_on": body["entity_id"]}
+        after = _AFTER.get(cmd.action)
+        if after == "on" and any(k.startswith("brightness") and v in (0, "0") for k, v in cmd.params.items()):
+            after = "off"  # Home Assistant turns a light off when told to turn it on at no brightness
+        return out | ({"expected": {"ref": body["entity_id"], "value": after}} if after else {})
 
     async def execute(self, cmd: Command) -> dict[str, Any]:
         if cmd.acts_on is None and cmd.target not in self.entities:  # asked for before this adapter looked entities up

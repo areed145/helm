@@ -54,6 +54,30 @@ class Owner(BaseModel):
     at: datetime
 
 
+class Expected(BaseModel):
+    """What the world shows once a command took effect: a last value on Relay of the command's target."""
+
+    value: Any = Field(description="What it should be, such as 'on' or 'locked'")
+    ref: str | None = Field(None, description="The source's own name for the thing, such as light.porch")
+    component: str | None = Field(None, description="Which of the target's components shows it")
+
+
+class ConfirmState(StrEnum):
+    WAITING = "waiting"          # the adapter is done; watching for the world to show it
+    CONFIRMED = "confirmed"      # the world shows it
+    UNCONFIRMED = "unconfirmed"  # it didn't in time; someone has to look
+
+
+class Confirmation(BaseModel):
+    state: ConfirmState = ConfirmState.WAITING
+    expected: Expected
+    until: datetime
+    before: str | None = Field(None, description="The last value's message before it ran; empty: none, null: not known")
+    saw: Any | None = Field(None, description="The value last seen")
+    at: datetime | None = Field(None, description="When it was confirmed, or given up on")
+    why: str | None = None
+
+
 class Hold(BaseModel):
     """A person's stop on one waiting command, one entity or one site. It lasts until an approver lifts it."""
 
@@ -94,6 +118,8 @@ class Command(BaseModel):
     state: CommandState = CommandState.PENDING
     reasons: list[str] = Field(default_factory=list, description="Why it was blocked, rejected or failed")
     result: dict[str, Any] | None = None
+    expected: Expected | None = Field(None, description="What should be seen once it took effect; null: Helm can't tell")
+    confirmation: Confirmation | None = Field(None, description="Whether it was, once the adapter succeeded")
     created: datetime
     updated: datetime
     expires: datetime | None = None

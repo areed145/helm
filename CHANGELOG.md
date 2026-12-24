@@ -27,6 +27,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Whether a command took effect (areed145/relay#56). After its adapter succeeds, Helm watches the target's last value on Relay
+  for what the command should have caused, and records `confirmed` or `unconfirmed` in the command's `confirmation`, in the
+  audit log and on Relay as `control.command.confirmed` or `.unconfirmed`. It never sends the command again. The Home
+  Assistant adapter knows what to expect of lights, switches, fans, locks, covers and valves, and a policy's `confirm` can name
+  another component, allow longer than 30 seconds, or turn it off. A preview and a command say what is `expected`. **When
+  upgrading,** register the two kinds at the hub.
 - Holds (areed145/relay#69). `POST /holds` stops one waiting command, every command to an entity, or every command at a
   site. Any person may call one, and it needs no reason; agents and services can't. A held command can't be approved or
   run, its approval window keeps running, and a new command to a held entity or site is blocked. `POST /holds/{id}/lift`

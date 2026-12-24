@@ -103,7 +103,7 @@ LISTS: dict[str, List] = {
     "commands": List(
         "Commands",
         "/commands",
-        ("action", "on", "state", "requested_by", "reasons", "updated"),
+        ("action", "on", "state", "took_effect", "requested_by", "reasons", "updated"),
         ("action", "on", "state"),
         "id",
         "no commands yet",

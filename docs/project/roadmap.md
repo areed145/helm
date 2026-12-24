@@ -11,6 +11,7 @@ labeled `helm`. The [Ops OS roadmap](https://areed145.github.io/relay/ops-os/roa
 | [Holds](../explanation/commands.md#holds) on a command, an entity or a site | Built, tested |
 | Policies: first match, refuse by default, limits, `window`, `lockout` and `site_reachable` interlocks, rate limits | Built, tested |
 | Dry runs (preview) | Built, tested |
+| [Confirming](../explanation/commands.md#did-it-take-effect) that a command took effect | Built, tested against a pretend house |
 | Adapters: `log`, `homeassistant` | Built; Home Assistant tested against a fake server |
 | Hash-chained audit log and `verify` | Built, tested |
 | Outbox to Relay as `control.<site>.command.*` | Built, tested over a real NATS |
