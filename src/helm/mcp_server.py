@@ -90,4 +90,9 @@ def build_server(svc: HelmService) -> Any:
         """What people have on hold now: a command, an entity or a whole site. Nothing on hold runs."""
         return [h.model_dump(mode="json") for h in svc.holds.active()]
 
+    @mcp.tool
+    async def actions_for(target: str) -> list[dict[str, Any]]:
+        """What can be asked of one entity now, each with the approvals it needs and what would stop it."""
+        return await svc.actions(target)
+
     return mcp

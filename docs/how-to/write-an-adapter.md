@@ -61,6 +61,14 @@ routes:
   - {match: {action: "valve.*"}, adapter: plant}
 ```
 
+If a target has actions that need no params, name them in an optional `offers`. Then [`GET /actions`](../reference/api.md) lists
+them, and a person can ask for one from a button:
+
+```python
+    async def offers(self, target: str) -> list[str]:
+        return ["valve.open", "valve.close"]
+```
+
 Then `helm preview` a command for it, and check that the dry run says exactly what would be written.
 
 At work, plant networks send data up and out through a DMZ, never down into the control layer. A work adapter writes

@@ -287,6 +287,12 @@ class HelmService:
                       requested_by: str = "api") -> dict[str, Any]:
         """A dry run: what policy applies, what would stop it, and what the adapter would send. Nothing changes."""
         cmd = self._new(target, action, params, requested_by, "", None, None)
+        out = await self._foresee(cmd)
+        self.audit.append(cmd.id, requested_by, "previewed", {"target": target, "action": action,
+                                                              "params": cmd.params, "reasons": out["reasons"]})
+        return out
+
+    async def _foresee(self, cmd: Command) -> dict[str, Any]:
         policy, reasons = await self._evaluate(cmd, now())
         would: dict[str, Any] | None = None
         expected: Expected | None = None
@@ -296,12 +302,26 @@ class HelmService:
                 expected = self._expected(policy, would)
             except AdapterError as e:
                 reasons.append(str(e))
-        self.audit.append(cmd.id, requested_by, "previewed", {"target": target, "action": action,
-                                                              "params": cmd.params, "reasons": reasons})
         return {"allowed": not reasons, "reasons": reasons, "policy": policy.name if policy else None,
                 "approvals_needed": policy.approvals if policy else None,
-                "own_approval": bool(policy and target in policy.own_approval), "adapter": cmd.adapter, "would": would,
+                "own_approval": bool(policy and cmd.target in policy.own_approval), "adapter": cmd.adapter, "would": would,
                 "expected": expected.model_dump(mode="json") if expected else None}
+
+    async def actions(self, target: str) -> list[dict[str, Any]]:
+        """What a person can ask of one target: the actions its adapter offers that a policy covers, each with what a
+        preview says. A target no adapter knows has none. Nothing changes, and nothing goes in the audit log."""
+        out = []
+        for name, adapter in self.adapters.items():
+            try:
+                offered = await adapter.offers(target) if hasattr(adapter, "offers") else []
+            except AdapterError:  # not a thing this adapter can act on
+                continue
+            for action in offered:
+                cmd = self._new(target, action, None, "api", "", None, None)
+                if self._route(cmd) != name or self.policies.find(cmd) is None:
+                    continue
+                out.append({"action": action, **await self._foresee(cmd)})
+        return out
 
     async def request(self, target: str, action: str, params: dict[str, Any] | None = None, *, requested_by: str,
                       reason: str = "", case_id: str | None = None, correlation: str | None = None,

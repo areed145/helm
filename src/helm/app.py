@@ -229,6 +229,11 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
         return await call(lambda: svc.reassign(command_id, body.to, by, owner=body.owner, handover_id=body.handover_id,
                                                by_id=who.id))
 
+    @app.get("/actions")
+    async def actions(who: Reader, target: str = Query(min_length=1)) -> list[dict[str, Any]]:
+        """What can be asked of one target now, each with what a preview says. Changes nothing."""
+        return await svc.actions(target)
+
     @app.get("/holds")
     async def holds(who: Reader, active: bool = True, limit: int = Query(100, ge=1, le=1000)) -> list[dict[str, Any]]:
         """What is on hold now, newest first; with ``active=false``, holds that ended too."""
