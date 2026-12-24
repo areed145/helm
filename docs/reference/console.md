@@ -12,7 +12,7 @@ through [Conn](https://areed145.github.io/conn/) or the [HTTP API](api.md).
 |---|---|---|
 | Home | `1` | What needs a look (a broken audit log, Relay away, refused events, commands that failed or were blocked in the last day, holds that are on, commands that wait), then the first waiting and newest commands, and this Helm's adapters |
 | Waiting | `2` | Commands that wait for approval, who has them on hold, and how long is left |
-| Commands | `3` | The newest 200 commands in every state, and why any was blocked, rejected or failed |
+| Commands | `3` | The newest 200 commands in every state, why any was blocked, rejected or failed, and whether it was seen to take effect |
 | Policies | `4` | The [policies](../explanation/policies.md) in the order they decide, with their limits and interlocks |
 | Setups | `5` | What each site [adds to this node](../how-to/set-up-a-site.md) |
 | Audit log | `6` | The newest 200 rows of the [audit log](../explanation/audit.md) |

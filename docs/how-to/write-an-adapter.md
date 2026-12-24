@@ -12,6 +12,9 @@ It has two async methods, each taking the `Command` and returning a dict that go
   carried out (an unknown target, an action the equipment doesn't have); Helm then blocks it before anyone approves.
   If a target's name in the equipment can change, return it as `acts_on`, a string: Helm keeps it on the command, so whoever approves
   sees it and `execute` can refuse when `cmd.acts_on` isn't what the target is now.
+  When you know what the equipment shows afterwards, return it as `expected`, such as `{"component": "position", "value": 40}`
+  or `{"ref": "light.porch", "value": "on"}` with the name its source uses on Relay. Helm watches for it to
+  [confirm the command](../explanation/commands.md#did-it-take-effect).
 - `execute(cmd)`: do it. Raise `AdapterError` if the equipment refuses; the command ends `failed`, and Helm never
   retries it on its own.
 

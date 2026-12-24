@@ -29,7 +29,7 @@ ACCENT, ACCENT_SOFT = "#36e8ff", "#163237"
 GOOD, WARN, BAD = "#4ade80", "#fbbf24", "#f87171"
 STATE = {
     "succeeded": GOOD, "pending": WARN, "expired": WARN, "running": ACCENT,
-    "blocked": BAD, "failed": BAD, "rejected": BAD, "refused": BAD,
+    "blocked": BAD, "failed": BAD, "rejected": BAD, "refused": BAD, "confirmed": GOOD, "unconfirmed": BAD,
 }  # fmt: skip
 NARROW = 70  # columns: below this the tables drop what the detail below them repeats
 
@@ -189,7 +189,7 @@ def cell(column: str, v: Any) -> Text:
         return due(v)
     if column in TIMES:
         return dim(clock(v) or v)
-    if column == "state":
+    if column in ("state", "took_effect"):
         return Text(str(v), style=STATE.get(str(v), DIM))
     if column == "event":
         return Text(str(v), style=STATE.get(str(v), ""))
@@ -229,6 +229,7 @@ def with_on(commands: list[Row]) -> list[Row]:
     whoever has it on hold."""
     return [
         c | {"on": c.get("acts_on") or c["target"], "approved": f"{len(c['approvals'])} of {c['approvals_needed']}",
+             "took_effect": (c.get("confirmation") or {}).get("state"),
              "on_hold": ", ".join(h["by"] for h in c.get("holds") or [])}
         for c in commands
     ]
@@ -263,6 +264,10 @@ def command_view(c: Row) -> RenderableType:
     """One command: what it does and to what, who asked and why, who approved, and what happened to it."""
     out: list[RenderableType] = [Text.assemble((str(c["action"]), f"bold {INK}"), "  ", cell("state", c["state"]))]
     out += [Text(str(r), style=STATE.get(str(c["state"]), WARN)) for r in c.get("reasons") or []]
+    if seen := c.get("confirmation"):
+        words = {"waiting": "checking that it took effect", "confirmed": "confirmed: seen to take effect",
+                 "unconfirmed": "not seen to take effect"}[seen["state"]]  # fmt: skip
+        out.append(Text(f"{words}{': ' + seen['why'] if seen.get('why') else ''}", style=STATE.get(seen["state"], WARN)))
     for h in c.get("holds") or []:
         what = "this command" if h["command_id"] else h["target"] or f"everything at {h['site']}"
         out.append(Text(f"on hold by {h['by']} ({what})" + (f": {h['reason']}" if h["reason"] else ""), style=WARN))
@@ -305,7 +310,7 @@ def approvers(p: Row) -> str:
 def happened(h: Row) -> str:
     """One audit row in words: what it was, and the reason or name it carries."""
     d = h.get("detail") or {}
-    more = d.get("note") or d.get("error") or d.get("to") or "; ".join(map(str, d.get("reasons") or []))
+    more = d.get("note") or d.get("why") or d.get("error") or d.get("to") or "; ".join(map(str, d.get("reasons") or []))
     what = str(h["event"]).replace("_", " ")
     return f"{what}: {more}" if more else what
 
@@ -384,6 +389,8 @@ def attention(health: Row, info: Row, rows: dict[str, list[Row]]) -> list[Text]:
             out.append(Text(f"{many(n, 'command', 'commands')} {state} in the last day", style=BAD))
     if on := int(info.get("holds") or 0):
         out.append(Text(f"{many(on, 'hold is', 'holds are')} on, so some commands can't run", style=WARN))
+    if n := sum(1 for c in today if (c.get("confirmation") or {}).get("state") == "unconfirmed"):
+        out.append(Text(f"{many(n, 'command', 'commands')} not seen to take effect in the last day", style=BAD))
     if n := len(rows["waiting"]):
         out.append(Text(many(n, "command waits for approval", "commands wait for approval"), style=WARN))
     return out

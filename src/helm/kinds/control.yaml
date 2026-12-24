@@ -27,6 +27,12 @@ kinds:
   - kind: control.command.succeeded
     description: The adapter carried it out
     versions: {1: *cmd}
+  - kind: control.command.confirmed
+    description: The world shows the command took effect (expected, saw)
+    versions: {1: *cmd}
+  - kind: control.command.unconfirmed
+    description: The adapter carried the command out, and nothing showed in time that it took effect (expected, saw, why)
+    versions: {1: *cmd}
   - kind: control.command.failed
     description: The adapter could not carry it out
     versions: {1: *cmd}

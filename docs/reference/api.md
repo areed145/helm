@@ -12,10 +12,10 @@ anyone else is refused. With only the shared token, or none, they are needed and
 | `GET /` | The [terminal console](console.md), or a redirect to `/web` when it is off or not installed |
 | `GET /web` | The [web page](console.md#the-web-page) |
 | `GET`, `POST /terminal/session`, `/terminal/ws` | How the console's page signs in and runs; not for other callers |
-| `POST /commands/preview` | Dry run: `target`, `action`, `params` |
+| `POST /commands/preview` | Dry run: `target`, `action`, `params`. Answers what policy says, what would be sent, and what is `expected` to show that it worked |
 | `POST /commands` | Request: `target`, `action`, `params`, `requested_by`, `reason`, `case_id`, `correlation`, `causation` (the id of the message that caused the request) |
 | `GET /commands?state=&target=&owner=&limit=` | Commands, newest first. `owner` keeps those someone has to follow |
-| `GET /commands/{id}` | One command with its audit rows. Here and in the list, a waiting command has its `holds` |
+| `GET /commands/{id}` | One command with its audit rows. Here and in the list, a waiting command has its `holds`, and one that ran its `confirmation` |
 | `POST /commands/{id}/approve` | `{"by": ..., "note": ...}` |
 | `POST /commands/{id}/reject` | `{"by": ..., "note": ...}`; `note` says why and is needed |
 | `POST /commands/{id}/cancel` | `{"by": ...}`, its `owner` only: who asked for it, until it is reassigned |

@@ -72,6 +72,10 @@ class Bus(Protocol):
         """Each site's liveness as Relay's hub hears it: ``{site, status, last_seen, ...}``."""
         ...
 
+    async def state(self, entity: str) -> list[dict[str, Any]] | None:
+        """An entity's last values, as Relay's ``GET /api/state/<entity>`` has them. None when running without Relay."""
+        ...
+
     @property
     def connected(self) -> bool: ...
 
@@ -84,6 +88,7 @@ class MemoryBus:
         self.site = site
         self.published: list[Envelope] = []
         self._consumers: list[tuple[str, Handler]] = []
+        self.last: dict[str, list[dict[str, Any]]] | None = None  # what state() answers; None as when running alone
         self.site_status: list[dict[str, Any]] = []  # what sites() answers; empty when running alone
 
     async def start(self) -> None:
@@ -118,6 +123,9 @@ class MemoryBus:
     async def sites(self) -> list[dict[str, Any]]:
         return list(self.site_status)
 
+    async def state(self, entity: str) -> list[dict[str, Any]] | None:
+        return None if self.last is None else list(self.last.get(entity, []))
+
 
 class RelayBus:
     """A real Relay connection. Consumers are durable, so Helm picks up where it left off after a restart."""
@@ -151,6 +159,10 @@ class RelayBus:
 
     async def sites(self) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = await self.relay.sites()
+        return out
+
+    async def state(self, entity: str) -> list[dict[str, Any]] | None:
+        out: list[dict[str, Any]] = await self.relay.state(entity)
         return out
 
 

@@ -20,7 +20,7 @@ routes:
 | Type | Does |
 |---|---|
 | `log` | Records the call and changes nothing |
-| `homeassistant` | `POST /api/services/<domain>/<service>` with the mapped `entity_id` and the params. `action` is `<domain>.<service>`. With `site`, a target's entity is read from [Lattice](../how-to/home-assistant.md#2-add-the-adapter); `entities` maps it by hand. A target with neither is refused, and so are params that would change it (`entity_id`, `area_id` and the like). |
+| `homeassistant` | `POST /api/services/<domain>/<service>` with the mapped `entity_id` and the params. `action` is `<domain>.<service>`. With `site`, a target's entity is read from [Lattice](../how-to/home-assistant.md#2-add-the-adapter); `entities` maps it by hand. A target with neither is refused, and so are params that would change it (`entity_id`, `area_id` and the like). It knows what lights, switches, fans, sirens, humidifiers, locks, covers and valves should show after being turned on or off, locked, unlocked, opened or closed. |
 
 ## Writing one
 

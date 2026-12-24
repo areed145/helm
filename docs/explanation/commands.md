@@ -14,9 +14,38 @@ Dispatch `case_id` and a `correlation` id that ties it to the alert and case tha
 | `cancelled` | Its owner withdrew it |
 | `expired` | Nobody approved it within its policy's `expires` window |
 | `running` | Handed to its adapter |
-| `succeeded`, `failed` | What the adapter reported. Helm never retries on its own. |
+| `succeeded`, `failed` | What the adapter reported. For whether it worked, see [below](#did-it-take-effect). Helm never retries on its own. |
 
 `reasons` says why a command was blocked, rejected or failed.
+
+## Did it take effect?
+
+`succeeded` means the adapter's system took the order. A lock can take it and jam. So Helm then watches the target's last
+value on Relay for what the command should have caused, and settles its `confirmation`:
+
+| `confirmation.state` | Meaning |
+|---|---|
+| `waiting` | Watching, for up to the policy's `confirm.within` (30 seconds) |
+| `confirmed` | The world shows it |
+| `unconfirmed` | It didn't in time. `why` says what was seen instead, such as `lock.front is jammed, not locked` |
+
+Helm never sends an unconfirmed command again. It publishes `control.command.unconfirmed`, which a
+[Dispatch trigger](https://areed145.github.io/dispatch/) can turn into a case, so that a person looks.
+
+Proof is a value from after the command, by the time its source gave it: a report that a slow link brings late doesn't count. The
+clocks of Helm and the site may differ by 5 seconds. A value that was there before doesn't confirm it at once, because it may
+be about to change. If it was as asked all along, nothing newer comes in time and Relay calls it good, the command is
+confirmed with `it was already so`.
+
+A Helm that restarts picks up what it was watching. If it comes back after the deadline and the value has changed since, it says it couldn't
+look in time. While Relay doesn't answer, it goes on looking for 5 minutes past the deadline.
+
+Relay has to know the target by its Lattice id, so its bridge needs `entities`
+([how](https://areed145.github.io/relay/how-to/home-deployment/)). Without that, every command ends `unconfirmed`.
+
+`expected` says what Helm will look for, also in a preview. It comes from the adapter, or from the policy's
+[`confirm`](policies.md#confirming). It is empty when neither knows, as for a scene, and `confirmation` is then empty too. So
+it is when Helm runs without Relay.
 
 ## Approvals
 

@@ -12,7 +12,7 @@ when it happened, however late it is sent.
 Each event also names its causation, the id of the message that directly caused it. `requested` names the
 `causation` the requester gave (say, the Dispatch event its step acted on); a person's own request has none.
 `started`, or `blocked` at run time, names the event that let the command run: its `requested` event when no approval
-was needed, else the last `approved`. `succeeded` and `failed` name `started`, and `blocked` at request time names
+was needed, else the last `approved`. `succeeded` and `failed` name `started`, `confirmed` and `unconfirmed` name `succeeded`, and `blocked` at request time names
 `requested`. Approvals, rejections, cancels and holds are a person's and have none. A hold on one command carries that command's correlation.
 
 | Kind | When |
@@ -24,6 +24,8 @@ was needed, else the last `approved`. `succeeded` and `failed` name `started`, a
 | `control.command.reassigned` | It has another owner (`from`, `to`), as when a shift is handed over (`handover_id`) |
 | `control.command.started` | Handed to its adapter |
 | `control.command.succeeded`, `.failed` | What the adapter reported |
+| `control.command.confirmed` | The target's last value on Relay shows it took effect: `expected`, `saw` |
+| `control.command.unconfirmed` | Nothing showed that in time: `expected`, `saw`, `why`. Worth a case |
 | `control.hold.placed` | A person stopped one waiting command (`command_id`), an entity (`target`) or a `site`. `by` and `reason` say who and why |
 | `control.hold.lifted` | An approver ended that hold, with the `reason`. Nothing runs because of it |
 | `control.setup.changed`, `.removed` | What a [site adds](../how-to/set-up-a-site.md) to this node was changed or taken away: the `site`, who did it (`by`), and its policies, routes and people by name |
