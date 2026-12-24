@@ -10,7 +10,7 @@ Dispatch `case_id` and a `correlation` id that ties it to the alert and case tha
 |---|---|
 | `pending` | Allowed so far, waiting for approvals |
 | `blocked` | Refused by policy, a limit, an interlock or the rate limit; never ran |
-| `rejected` | An approver said no |
+| `rejected` | A person said no, and why |
 | `cancelled` | Its owner withdrew it |
 | `expired` | Nobody approved it within its policy's `expires` window |
 | `running` | Handed to its adapter |
@@ -24,6 +24,9 @@ A policy's `approvals` sets how many distinct people must approve, and `approver
 anyone). The requester can never approve their own command, and nobody approves twice. When the last approval arrives,
 Helm checks limits and interlocks **again** (time has passed) and runs the command, or blocks it. A reject, a cancel or the
 end of its window during those checks still stops it, and it is handed to its adapter at most once.
+
+**A rejection needs its reason.** The command's `reasons`, the audit log and the event on Relay all say who rejected it
+and why. `approvers` isn't checked for a rejection today, so any person can make one.
 
 Agents get no approve tool over MCP, and Helm refuses an agent's or a service's approval over HTTP too: approving is
 for people. With [sign-in](../how-to/sign-in.md), "the requester" and "distinct people" rest on who signed in, not on a
