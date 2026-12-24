@@ -109,14 +109,14 @@ def _serve_terminal(app: FastAPI, cfg: Config) -> bool:
         return False
     try:
         from .terminal import mount
-        from .tui import TABS
+        from .tui import MOVED, TABS
     except ImportError as e:
         log.warning("the terminal console needs the tui extra (%s); serving the web page only", e)
         return False
     host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(http.host, http.host)
     command = [sys.executable, "-m", "helm", "--url", f"http://{f'[{host}]' if ':' in host else host}:{http.port}"]
     mount(app, piece="helm", command=command, env={"HELM_TOKEN": http.token} if http.token else {}, token=http.token,
-          sign_in=http.console_sign_in, tabs=TABS, limit=http.consoles)  # fmt: skip
+          sign_in=http.console_sign_in, tabs=[*TABS, *MOVED], limit=http.consoles)  # fmt: skip
     return True
 
 

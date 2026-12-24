@@ -9,6 +9,7 @@ means state.
 from __future__ import annotations
 
 import json
+from collections.abc import Collection, Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -185,7 +186,7 @@ def cell(column: str, v: Any) -> Text:
     """One value of a row, by its column's name: a person's words stay plain text, never Rich markup."""
     if v is None or v == "" or v == []:
         return Text("")
-    if column == "expires":
+    if column in ("expires", "left"):
         return due(v)
     if column in TIMES:
         return dim(clock(v) or v)
@@ -225,10 +226,11 @@ def table(*columns: str) -> Table:
 
 # -- rows as the tables want them --
 def with_on(commands: list[Row]) -> list[Row]:
-    """Each command with ``on``, what it acts on as its adapter names it, else its Lattice id; and its approvals and
-    whoever has it on hold."""
+    """Each command with ``on``, what it acts on as its adapter names it, else its Lattice id; its approvals, when it needs
+    any; how long is ``left`` to approve it, while it waits; and whoever has it on hold."""
     return [
-        c | {"on": c.get("acts_on") or c["target"], "approved": f"{len(c['approvals'])} of {c['approvals_needed']}",
+        c | {"on": c.get("acts_on") or c["target"], "left": c["expires"] if c["state"] == "pending" else None,
+             "approved": f"{len(c['approvals'])} of {c['approvals_needed']}" if c["approvals_needed"] else None,
              "took_effect": (c.get("confirmation") or {}).get("state"),
              "on_hold": ", ".join(h["by"] for h in c.get("holds") or [])}
         for c in commands
@@ -236,13 +238,15 @@ def with_on(commands: list[Row]) -> list[Row]:
 
 
 def in_order(policies: list[Row]) -> list[Row]:
-    return [p | {"order": i, "action": p["match"]["action"], "target": p["match"]["target"],
+    return [p | {"key": f"policy:{p['name']}", "order": i, "action": p["match"]["action"], "target": p["match"]["target"],
                  "interlock": [str(x.get("type")) for x in p["interlocks"]]} for i, p in enumerate(policies, 1)]  # fmt: skip
 
 
-def with_names(setups: list[Row]) -> list[Row]:
-    return [s | {"policies": [p["name"] for p in s["setup"].get("policies") or []],
-                 "people": sorted(s["setup"].get("roles") or {})} for s in setups]  # fmt: skip
+def as_policies(setups: list[Row]) -> list[Row]:
+    """What each site adds, as rows below the policies: its name, and the policies and people it brings."""
+    return [s | {"key": f"setup:{s['site']}", "name": f"what {s['site']} adds",
+                 "action": [p["name"] for p in s["setup"].get("policies") or []],
+                 "approvers": sorted(s["setup"].get("roles") or {})} for s in setups]  # fmt: skip
 
 
 def newest_first(audit: list[Row]) -> list[Row]:
@@ -396,6 +400,11 @@ def attention(health: Row, info: Row, rows: dict[str, list[Row]]) -> list[Text]:
     return out
 
 
+def with_something(columns: Iterable[str], rows: Collection[Row]) -> tuple[str, ...]:
+    """The columns that say something in at least one of the rows. All of them when there are no rows."""
+    return tuple(c for c in columns if not rows or any(r.get(c) not in (None, "", []) for r in rows))
+
+
 def home_view(width: int, health: Row, info: Row, rows: dict[str, list[Row]],
               lists: list[tuple[str, str, tuple[str, ...]]]) -> RenderableType:  # fmt: skip
     """What needs a person, then the first rows of ``lists`` (each a name, a title and the columns to show), then this Helm."""
@@ -407,6 +416,7 @@ def home_view(width: int, health: Row, info: Row, rows: dict[str, list[Row]],
         if not rows[name]:
             out.append(dim("nothing"))
             continue
+        columns = with_something(columns, rows[name][:5])
         t = table(*columns)
         for r in rows[name][:5]:
             cells = [cell(c, r.get(c)) for c in columns]

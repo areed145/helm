@@ -15,10 +15,10 @@ from .config import Config, load_config
 def _console(cfg: Config, a: argparse.Namespace) -> None:
     try:
         from .console import Server
-        from .tui import TABS, HelmConsole
+        from .tui import MOVED, TABS, HelmConsole
     except ImportError as e:
         sys.exit(f"helm: the console needs the tui extra: pip install 'helm-control[tui]' ({e})")
-    if a.tab not in TABS:
+    if a.tab not in (*TABS, *MOVED):
         sys.exit(f"helm: no tab {a.tab!r}: one of {', '.join(TABS)}")
     url = a.url or os.environ.get("HELM_URL") or f"http://127.0.0.1:{cfg.http.port}"
     app = HelmConsole(Server(url, cfg.http.token), tab=a.tab,
@@ -97,7 +97,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("-c", "--config", help="YAML config (default $HELM_CONFIG)")
     c = p.add_argument_group("console (the default)")
     c.add_argument("--url", help="the Helm to open (default $HELM_URL, else this machine's)")
-    c.add_argument("--tab", default="home", help="the tab to open on, such as waiting or audit")
+    c.add_argument("--tab", default="home", help="the tab to open on, such as commands or audit")
     c.add_argument("--no-splash", action="store_true", help="skip the banner")
     sub = p.add_subparsers(dest="cmd")
     s = sub.add_parser("serve", help="run the API, the terminal console and the web page")

@@ -6,16 +6,14 @@ same console opens in a shell with `helm` (see [Command line](cli.md)). It reads
 **It only shows things.** Nothing in it asks for, approves, rejects, cancels or reassigns a command. Commands are approved
 through [Conn](https://areed145.github.io/conn/) or the [HTTP API](api.md).
 
-![Commands that wait for approval, with the highlighted one in full](../assets/terminal-waiting.png)
+![Commands, those that wait for approval first, with the highlighted one in full](../assets/terminal-commands.png)
 
 | Tab | Key | Shows |
 |---|---|---|
 | Home | `1` | What needs a look (a broken audit log, Relay away, refused events, commands that failed or were blocked in the last day, holds that are on, commands that wait), then the first waiting and newest commands, and this Helm's adapters |
-| Waiting | `2` | Commands that wait for approval, who has them on hold, and how long is left |
-| Commands | `3` | The newest 200 commands in every state, why any was blocked, rejected or failed, and whether it was seen to take effect |
-| Policies | `4` | The [policies](../explanation/policies.md) in the order they decide, with their limits and interlocks |
-| Setups | `5` | What each site [adds to this node](../how-to/set-up-a-site.md) |
-| Audit log | `6` | The newest 200 rows of the [audit log](../explanation/audit.md) |
+| Commands | `2` | The commands that wait for approval, who has them on hold and how long is left, then the newest 200 in every state, why any was blocked, rejected or failed, and whether it was seen to take effect |
+| Policies | `3` | The [policies](../explanation/policies.md) in the order they decide, with their limits and interlocks, then what each site [adds to this node](../how-to/set-up-a-site.md) |
+| Audit log | `4` | The newest 200 rows of the [audit log](../explanation/audit.md) |
 
 The highlighted row is shown in full below its table. For a command that is what it acts on and with what, who asked and why,
 its policy and approvals, and every audit row about it. `on` is what the adapter found the target to be, such as a Home
@@ -26,15 +24,17 @@ Assistant entity, or else its Lattice id.
 | `[` `]` | The tab before, the tab after |
 | `↑` `↓`, `tab` | Move; to the detail, to scroll it, and back |
 | `/`, `esc` | Show only rows with these words; clear that |
+| `w` | On Commands: show only those that wait for approval, and all of them again |
 | `0` | Go to another piece of Ops OS, once `OPS_OS_LINKS` [says where they are](https://areed145.github.io/relay/reference/console/#going-to-another-piece) |
 | `r`, `?`, `q` | Refresh, show the keys, quit |
 
-Lists are read again every 5 seconds. Helm checks its whole audit log each time it is asked how it is, so Home asks once a
+A column that is empty in every row isn't shown. Lists are read again every 5 seconds. Helm checks its whole audit log each time it is asked how it is, so Home asks once a
 minute; `r` asks at once.
 
 ## In the browser
 
-- **Addresses.** Each tab has its own (`/#waiting`), for bookmarks and links. A reload comes back to it.
+- **Addresses.** Each tab has its own (`/#commands`), for bookmarks and links. A reload comes back to it. The tabs there used to be still
+  work: `/#waiting` opens Commands with only those that wait, and `/#setups` opens Policies.
 - **Times** are in the browser's time zone.
 - **On a phone,** tap a tab, a row or a key in the footer, and swipe to scroll. The bar at the bottom has the keys a phone
   lacks. `?fontsize=11` in the address fits more on the screen.
