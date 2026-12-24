@@ -307,9 +307,12 @@ class HelmService:
                 "own_approval": bool(policy and cmd.target in policy.own_approval), "adapter": cmd.adapter, "would": would,
                 "expected": expected.model_dump(mode="json") if expected else None}
 
-    async def actions(self, target: str) -> list[dict[str, Any]]:
-        """What a person can ask of one target: the actions its adapter offers that a policy covers, each with what a
-        preview says. A target no adapter knows has none. Nothing changes, and nothing goes in the audit log."""
+    async def actions(self, target: str, by: str = "", roles: list[str] | None = None) -> list[dict[str, Any]]:
+        """What ``by`` can ask of one target: the actions its adapter offers that a policy covers, each with what a preview
+        says. ``own_approval`` is whether their own yes would count, so it is false for an agent, for someone without the role
+        and when nobody is named. A target no adapter knows has none. Nothing changes, and nothing goes in the audit log."""
+        have = set(roles if roles is not None else self.roles_of(by))
+        person = bool(by.strip()) and ActorKind.of(by) is ActorKind.PERSON
         out = []
         for name, adapter in self.adapters.items():
             try:
@@ -318,9 +321,12 @@ class HelmService:
                 continue
             for action in offered:
                 cmd = self._new(target, action, None, "api", "", None, None)
-                if self._route(cmd) != name or self.policies.find(cmd) is None:
+                if self._route(cmd) != name or (policy := self.policies.find(cmd)) is None:
                     continue
-                out.append({"action": action, **await self._foresee(cmd)})
+                seen = await self._foresee(cmd)
+                seen["own_approval"] = seen["own_approval"] and person and bool(have & set(policy.approvers))
+                # what would be sent, and through what, is the preview's to say: it names addresses inside the house
+                out.append({"action": action} | {k: v for k, v in seen.items() if k not in ("would", "adapter")})
         return out
 
     async def request(self, target: str, action: str, params: dict[str, Any] | None = None, *, requested_by: str,
