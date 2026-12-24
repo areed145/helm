@@ -77,11 +77,21 @@ class Policy(BaseModel):
     match: Match = Field(default_factory=Match)
     approvals: int = Field(0, ge=0)
     approvers: list[str] = Field(default_factory=list)
+    own_approval: list[str] = Field(default_factory=list, description="Targets where the requester's own approval counts")
     limits: dict[str, Limit] = Field(default_factory=dict)
     interlocks: list[dict[str, Any]] = Field(default_factory=list)
     max_per_hour: int | None = Field(None, ge=1)
     expires: str = "1h"
     confirm: Confirm | Literal[False] = Field(default_factory=Confirm)
+
+    @model_validator(mode="after")
+    def _own(self) -> Policy:
+        """One device at a time, and for someone the policy names, so nobody opens a whole house with one line."""
+        if self.own_approval and not (self.approvals and self.approvers):
+            raise ValueError("own_approval needs approvals and approvers: the roles whose own approval counts")
+        if broad := [t for t in self.own_approval if not t.strip() or any(x in t for x in "*?[")]:
+            raise ValueError(f"own_approval lists targets one by one, not patterns: {broad}")
+        return self
 
 
 class Interlock(Protocol):

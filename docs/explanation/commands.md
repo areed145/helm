@@ -50,7 +50,8 @@ it is when Helm runs without Relay.
 ## Approvals
 
 A policy's `approvals` sets how many distinct people must approve, and `approvers` which roles they need (empty means
-anyone). The requester can never approve their own command, and nobody approves twice. When the last approval arrives,
+anyone). The requester can't approve their own command, except on a target the
+policy lists under [`own_approval`](policies.md#who-may-approve), and nobody approves twice. When the last approval arrives,
 Helm checks limits and interlocks **again** (time has passed) and runs the command, or blocks it. A reject, a cancel or the
 end of its window during those checks still stops it, and it is handed to its adapter at most once.
 

@@ -116,6 +116,7 @@ class Command(BaseModel):
     policy: str | None = None
     approvals_needed: int = 0
     approvers: list[str] = Field(default_factory=list, description="Roles that may approve; empty means anyone else")
+    own_approval: bool = Field(False, description="Whether the requester's own approval counts, if they have the role")
     approvals: list[Approval] = Field(default_factory=list)
     state: CommandState = CommandState.PENDING
     reasons: list[str] = Field(default_factory=list, description="Why it was blocked, rejected or failed")

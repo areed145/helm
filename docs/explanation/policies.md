@@ -25,11 +25,26 @@ So they can allow what was refused so far, and never loosen a policy that is alr
 ## Who may approve
 
 `approvals` is how many people must say yes, and `approvers` lists the roles they may come from; without it, any
-second person will do. Two rules hold under every policy, and no policy can turn them off:
+second person will do. Two rules hold:
 
 - **Only a person approves or rejects.** An actor named `agent:<name>` or `service:<name>` is refused. A low-risk
-  command that should run without a person gets a policy with no approvals instead.
-- **The requester never approves their own command.**
+  command that should run without a person gets a policy with no approvals instead. No policy can turn this off.
+- **The requester doesn't approve their own command,** except on the targets a policy lists under `own_approval`.
+
+`own_approval` is for a place where one person is often alone, such as a house. It lists Lattice ids one by one, never a
+pattern, and needs `approvals` and `approvers`. On those targets, a person with one of the `approvers` roles may approve what they
+asked for themselves:
+
+```yaml
+- name: lights
+  match: {action: "light.*"}
+  approvals: 1
+  approvers: [owners]
+  own_approval: [ent_01JPORCH]
+```
+
+The approval is still given, checked and recorded like any other. With `approvals: 2`, someone else is needed too. What an agent or a
+workflow asks for still waits for a person. A command keeps the rule it was asked for under.
 
 Any person can put a command, an entity or a site [on hold](commands.md#holds), whatever the policy says. Lifting the hold
 takes someone who may approve.
