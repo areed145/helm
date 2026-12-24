@@ -225,9 +225,11 @@ def table(*columns: str) -> Table:
 
 # -- rows as the tables want them --
 def with_on(commands: list[Row]) -> list[Row]:
-    """Each command with ``on``, what it acts on as its adapter names it, else its Lattice id; and its approvals so far."""
+    """Each command with ``on``, what it acts on as its adapter names it, else its Lattice id; and its approvals and
+    whoever has it on hold."""
     return [
-        c | {"on": c.get("acts_on") or c["target"], "approved": f"{len(c['approvals'])} of {c['approvals_needed']}"}
+        c | {"on": c.get("acts_on") or c["target"], "approved": f"{len(c['approvals'])} of {c['approvals_needed']}",
+             "on_hold": ", ".join(h["by"] for h in c.get("holds") or [])}
         for c in commands
     ]
 
@@ -261,6 +263,9 @@ def command_view(c: Row) -> RenderableType:
     """One command: what it does and to what, who asked and why, who approved, and what happened to it."""
     out: list[RenderableType] = [Text.assemble((str(c["action"]), f"bold {INK}"), "  ", cell("state", c["state"]))]
     out += [Text(str(r), style=STATE.get(str(c["state"]), WARN)) for r in c.get("reasons") or []]
+    for h in c.get("holds") or []:
+        what = "this command" if h["command_id"] else h["target"] or f"everything at {h['site']}"
+        out.append(Text(f"on hold by {h['by']} ({what})" + (f": {h['reason']}" if h["reason"] else ""), style=WARN))
     about: list[tuple[str, RenderableType]] = [("target", str(c["target"]))]
     if c.get("acts_on"):  # what the adapter found the target to be, such as a Home Assistant entity
         about.insert(0, ("acts on", str(c["acts_on"])))
@@ -377,6 +382,8 @@ def attention(health: Row, info: Row, rows: dict[str, list[Row]]) -> list[Text]:
     for state in ("failed", "blocked"):
         if n := sum(1 for c in today if c["state"] == state):
             out.append(Text(f"{many(n, 'command', 'commands')} {state} in the last day", style=BAD))
+    if on := int(info.get("holds") or 0):
+        out.append(Text(f"{many(on, 'hold is', 'holds are')} on, so some commands can't run", style=WARN))
     if n := len(rows["waiting"]):
         out.append(Text(many(n, "command waits for approval", "commands wait for approval"), style=WARN))
     return out

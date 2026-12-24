@@ -102,6 +102,19 @@ const VIEWS = [
     "empty": "Nothing waits for approval."
   },
   {
+    "label": "Holds",
+    "path": "/holds",
+    "columns": [
+      "command_id",
+      "target",
+      "site",
+      "by",
+      "reason",
+      "at"
+    ],
+    "empty": "Nothing is on hold."
+  },
+  {
     "label": "Recent",
     "path": "/commands?limit=100",
     "columns": [

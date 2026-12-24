@@ -54,6 +54,23 @@ class Owner(BaseModel):
     at: datetime
 
 
+class Hold(BaseModel):
+    """A person's stop on one waiting command, one entity or one site. It lasts until an approver lifts it."""
+
+    id: str
+    command_id: str | None = Field(None, description="The one waiting command it is on")
+    target: str | None = Field(None, description="The Lattice entity id it is on: no command to it runs")
+    site: str | None = Field(None, description="The site it is on: no command to anything there runs")
+    by: str
+    by_id: str | None = Field(None, description="The sign-in provider's id for them, when they signed in")
+    reason: str = ""
+    at: datetime
+    lifted_by: str | None = None
+    lifted_by_id: str | None = None
+    lifted_at: datetime | None = None
+    lift_reason: str | None = None
+
+
 class Command(BaseModel):
     id: str
     target: str = Field(description="The Lattice entity id the command acts on")

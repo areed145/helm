@@ -1,4 +1,4 @@
-"""``HelmService``: request, preview, approve, reject, cancel and run commands, shared by the API, MCP and CLI.
+"""``HelmService``: request, preview, approve, reject, hold, cancel and run commands, shared by the API, MCP and CLI.
 
 A command's path: route it to an adapter, find the first policy that matches, check its limits and interlocks, then
 wait for approvals (if the policy needs any), check again, and run. Every step goes to the hash-chained audit log
@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import logging
 from datetime import datetime, timedelta
+from fnmatch import fnmatchcase
 from typing import Any
 
 from relay import new_id
@@ -20,7 +21,8 @@ from .audit import AuditLog
 from .bus import Bus, Outbox
 from .config import Config
 from .db import Database, dumps, iso, loads, now, parse_time
-from .models import ActorKind, Approval, Command, CommandState, Owner
+from .holds import Held, HoldStore, cause, new_hold, on
+from .models import ActorKind, Approval, Command, CommandState, Hold, Owner
 from .policy import Policies, Policy
 from .reach import LatticeNames, LatticeSites, SiteFinder
 from .settings import TOKEN, parse_duration
@@ -58,6 +60,7 @@ class HelmService:
         self.db = db
         self.bus = bus
         db.script(DDL)
+        self.holds = HoldStore(db)
         self.audit = AuditLog(db)
         self.outbox = Outbox(db, bus, domain="control")
         self.finder = finder or (LatticeSites(cfg.lattice) if cfg.lattice else None)
@@ -123,6 +126,7 @@ class HelmService:
 
     def info(self) -> dict[str, Any]:
         return {"site": self.cfg.site, "relay": self.cfg.relay.enabled, "connected": self.bus.connected,
+                "holds": len(self.holds.active()),
                 "unsent_events": self.outbox.unsent(), "refused_events": self.outbox.refused(),
                 "policies": [p.name for p in self.policies.policies],
                 "adapters": sorted(self.adapters), "setups": [r["site"] for r in self.setups.rows()],
@@ -230,8 +234,8 @@ class HelmService:
     def _route(self, cmd: Command) -> str | None:
         return next((r.adapter for r in self.cfg.routes if r.match.fits(cmd)), None)
 
-    async def _evaluate(self, cmd: Command, at: datetime) -> tuple[Policy | None, list[str]]:
-        reasons: list[str] = []
+    async def _evaluate(self, cmd: Command, at: datetime, held: Held | None = None) -> tuple[Policy | None, list[str]]:
+        reasons = list((held or await self.held(cmd)).reasons)
         if cmd.adapter is None:
             reasons.append(f"no adapter handles {cmd.action} on {cmd.target}")
         policy = self.policies.find(cmd)
@@ -317,45 +321,52 @@ class HelmService:
             return await self._run(cmd, "helm", first)
         return self.get(cmd.id)
 
-    def _hold(self, command_id: str) -> bool:
+    def _lock(self, command_id: str) -> bool:
         """Lock a command that is still pending until the transaction ends, so that another Helm on the same database
         can't decide it meanwhile. False if it isn't pending."""
         return bool(self.db.execute("UPDATE helm_commands SET state = state WHERE id = ? AND state = 'pending'",
                                     (command_id,)))
 
     def _pending(self, command_id: str) -> Command:
-        """A command to decide on, held. Call it inside the transaction that saves the decision."""
-        held = self._hold(command_id)
+        """A command to decide on, locked. Call it inside the transaction that saves the decision."""
+        locked = self._lock(command_id)
         cmd = self.get(command_id)
-        if not held:
+        if not locked:
             raise CommandError(f"command {command_id} is {cmd.state.value}")
         return cmd
 
     @staticmethod
-    def _person(by: str, verb: str) -> None:
+    def _person(by: str, verb: str, what: str = "a command") -> None:
         """Agents and services may preview and request, never decide, whatever the policy says."""
         if not by.strip():
-            raise CommandError(f"a person's name is needed to {verb} a command")
+            raise CommandError(f"a person's name is needed to {verb} {what}")
         if (kind := ActorKind.of(by)) is not ActorKind.PERSON:
             raise CommandError(f"{by} is {'an agent' if kind is ActorKind.AGENT else 'a service'}, "
-                               f"and only a person can {verb} a command")
+                               f"and only a person can {verb} {what}")
+
+    def _may_approve(self, cmd: Command, by: str, by_id: str | None, roles: list[str] | None) -> None:
+        """Refuse whoever could never approve this command, saying why."""
+        if _same(by, by_id, cmd.requested_by, cmd.requested_by_id):
+            raise CommandError("the requester can't approve their own command")
+        if any(_same(by, by_id, o.name, o.id) for o in cmd.owners):  # even one who has since handed it on
+            raise CommandError(f"{by} has had this command handed to them, so someone else has to approve it")
+        have = roles if roles is not None else self.roles_of(by)
+        if cmd.approvers and not set(have) & set(cmd.approvers):
+            raise CommandError(f"approving needs one of the roles {cmd.approvers}")
 
     async def approve(self, command_id: str, by: str, note: str = "", roles: list[str] | None = None,
                       by_id: str | None = None) -> Command:
         """Add one approval, which only a person can give. The requester can't approve their own command, nor can anyone
         it was reassigned to, and nobody can approve twice."""
         self._person(by, "approve")
+        held = await self.held(self.get(command_id))
         with self.db.transaction():
             cmd = self._pending(command_id)
-            if _same(by, by_id, cmd.requested_by, cmd.requested_by_id):
-                raise CommandError("the requester can't approve their own command")
-            if any(_same(by, by_id, o.name, o.id) for o in cmd.owners):  # even one who has since handed it on
-                raise CommandError(f"{by} has had this command handed to them, so someone else has to approve it")
+            self._may_approve(cmd, by, by_id, roles)
+            if stops := held.reasons + self._held_since(cmd, held):
+                raise CommandError(f"{'; '.join(stops)}. Someone who may approve has to lift the hold first")
             if any(_same(by, by_id, a.by, a.by_id) for a in cmd.approvals):
                 raise CommandError(f"{by} already approved this command")
-            have = roles if roles is not None else self.roles_of(by)
-            if cmd.approvers and not set(have) & set(cmd.approvers):
-                raise CommandError(f"approving needs one of the roles {cmd.approvers}")
             cmd.approvals.append(Approval(by=by, by_id=by_id, at=now(), note=note))
             self._save(cmd)
             approved = self._event(cmd, "approved", by, note=note, approvals=len(cmd.approvals), needed=cmd.approvals_needed)
@@ -419,12 +430,14 @@ class HelmService:
 
         The checks wait on others, and meanwhile the command can be approved once more, rejected, cancelled or expired.
         So whoever moves it out of ``pending`` first decides, and it reaches its adapter at most once."""
-        _, reasons = await self._evaluate(cmd, now())
+        held = await self.held(cmd)
+        _, reasons = await self._evaluate(cmd, now(), held)
         with self.db.transaction():
-            held = self._hold(cmd.id)
+            locked = self._lock(cmd.id)
             cmd = self.get(cmd.id)  # with any approval that came in meanwhile
-            if not held:
+            if not locked:
                 return cmd
+            reasons += self._held_since(cmd, held)
             if cmd.expires and now() > cmd.expires:
                 reasons.append("its approval window closed")
             cmd.state, cmd.reasons = CommandState.BLOCKED if reasons else CommandState.RUNNING, reasons
@@ -448,6 +461,105 @@ class HelmService:
             self._event(cmd, "succeeded", "helm", causation=started, result=result)
         return cmd
 
+    # -- holds -----------------------------------------------------------------------------------------------
+    async def held(self, cmd: Command) -> Held:
+        """What holds a command now. When the target's site isn't known, a hold on any site is taken to be on it."""
+        active = self.holds.active()
+        out = Held(holds=[h for h in active if on(h, cmd)], seen={h.id for h in active})
+        out.reasons = [cause(h) for h in out.holds]
+        if sites := [h for h in active if h.site]:
+            at = await self._site_of(cmd.target, {str(h.site) for h in sites})
+            here = [h for h in sites if at is None or h.site == at]
+            out.holds += here
+            out.reasons += [cause(h) + ("" if at else f" (and Helm can't tell which site {cmd.target} is at)") for h in here]
+        return out
+
+    async def _site_of(self, target: str, held: set[str]) -> str | None:
+        if self.finder is None:
+            return None
+        try:
+            return await self.finder.site_of(target, sorted(held | await self._sites()))
+        except Exception as e:
+            log.warning("can't tell which site %s is at (%s), so a hold on any site stops it", target, type(e).__name__)
+            return None
+
+    async def _sites(self) -> set[str]:
+        """Every site this Helm knows of. Relay not answering leaves only its own and those set up here."""
+        out = {self.cfg.site, *(r["site"] for r in self.setups.rows())}
+        with contextlib.suppress(Exception):
+            out |= {str(s["site"]) for s in await self.bus.sites()}
+        return out
+
+    def _held_since(self, cmd: Command, held: Held) -> list[str]:
+        """Holds called while a command was being checked. There is no time left to ask where the target is, so a new
+        hold on any site counts. Call it inside the transaction that decides."""
+        return [cause(h) for h in self.holds.active() if h.id not in held.seen and (h.site or on(h, cmd))]
+
+    async def shown(self, commands: list[Command]) -> list[dict[str, Any]]:
+        """Commands as a caller sees them: each with the ``holds`` on it while it waits."""
+        waiting = [c for c in commands if c.state is CommandState.PENDING]
+        held = dict(zip((c.id for c in waiting), await asyncio.gather(*(self.held(c) for c in waiting)), strict=True))
+        return [c.model_dump(mode="json")
+                | {"holds": [h.model_dump(mode="json") for h in (held[c.id].holds if c.id in held else [])]} for c in commands]
+
+    async def hold(self, by: str, *, command_id: str | None = None, target: str | None = None, site: str | None = None,
+                   reason: str = "", by_id: str | None = None) -> Hold:
+        """Stop one waiting command, every command to one entity, or every command at one site. Any person may. What is
+        on hold already stays as it is, and that hold is the answer."""
+        self._person(by, "hold")
+        if sum(bool(v and v.strip()) for v in (command_id, target, site)) != 1:
+            raise CommandError("a hold is on one thing: a command_id, a target or a site")
+        if site and site not in (known := await self._sites()):  # a misspelled one would stop nothing
+            raise CommandError(f"no site {site!r} here (have: {', '.join(sorted(known))})")
+        with self.db.transaction():
+            cmd = self._pending(command_id) if command_id else None
+            scope = (command_id or None, target or None, site or None)
+            for h in self.holds.active():
+                if (h.command_id, h.target, h.site) == scope:
+                    return h
+            hold = new_hold(by, by_id, reason.strip(), *scope)
+            self.holds.add(hold)
+            self._hold_event(hold, "placed", by, hold.reason, cmd)
+        return hold
+
+    async def lift(self, hold_id: str, by: str, reason: str, *, roles: list[str] | None = None,
+                   by_id: str | None = None) -> Hold:
+        """End a hold, with a reason. For one command it takes someone who could approve that command; for an entity or a
+        site, someone with an approver role in a policy that covers it. Nothing runs because of it: a command that waited
+        still needs its approvals."""
+        self._person(by, "lift a hold on")
+        if not (reason := reason.strip()):
+            raise CommandError("say why: lifting a hold needs its reason")
+        with self.db.transaction():
+            hold = self.holds.get(hold_id)
+            cmd = None
+            if hold.lifted_at is None and hold.command_id:
+                cmd = self._pending(hold.command_id)
+                try:
+                    self._may_approve(cmd, by, by_id, roles)
+                except CommandError as e:
+                    raise CommandError(f"only someone who could approve this command can lift its hold: {e}") from e
+            elif hold.lifted_at is None:
+                need = sorted({r for p in self.policies.policies for r in p.approvers
+                               if hold.site or fnmatchcase(str(hold.target), p.match.target)})
+                have = roles if roles is not None else self.roles_of(by)
+                if need and not set(have) & set(need):
+                    raise CommandError(f"lifting this hold needs one of the roles {need}")
+            hold.lifted_by, hold.lifted_by_id, hold.lifted_at, hold.lift_reason = by, by_id, now(), reason
+            if not self.holds.lift(hold):
+                raise CommandError(f"{self.holds.get(hold_id).lifted_by} lifted this hold already")
+            self._hold_event(hold, "lifted", by, reason, cmd)
+        return hold
+
+    def _hold_event(self, hold: Hold, event: str, by: str, reason: str, cmd: Command | None) -> None:
+        """A hold on a command is part of that command's audit trail and chain; any other has its own."""
+        ref = cmd.id if cmd else hold.id
+        scope = {k: v for k in ("command_id", "target", "site") if (v := getattr(hold, k))}
+        self.audit.append(ref, by, f"hold_{event}", {"hold_id": hold.id, **scope, "note": reason})
+        target = cmd.target if cmd else hold.target
+        self.outbox.record(f"hold.{event}", ref, {"hold_id": hold.id, **scope, "by": by, "reason": reason},
+                           entities=[target] if target else [], correlation=cmd.correlation if cmd else None, actor=by)
+
     def expire(self, at: datetime | None = None) -> list[str]:
         """Expire every pending command past its approval window."""
         at = at or now()
@@ -455,7 +567,7 @@ class HelmService:
         with self.db.transaction():
             for r in self.db.query("SELECT id, expires FROM helm_commands WHERE state = 'pending' AND expires < ?",
                                    (iso(at),)):
-                if not self._hold(r["id"]):
+                if not self._lock(r["id"]):
                     continue
                 cmd = self.get(r["id"])
                 cmd.state = CommandState.EXPIRED

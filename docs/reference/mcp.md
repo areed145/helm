@@ -12,11 +12,12 @@ claude mcp add helm -- helm mcp -c /etc/helm/helm.yaml
 | `preview` | Dry run a command; changes nothing |
 | `request_command` | Ask for a command; it runs at once only if its policy needs no approval |
 | `get_command` | One command with its audit trail |
-| `pending_commands` | Commands waiting for approval |
+| `pending_commands` | Commands waiting for approval, with the holds on them |
+| `active_holds` | What people have on hold now |
 
 Whoever comes through MCP is recorded as an agent: a name without a prefix gets `agent:`. Over HTTP, once
 `http.callers` is set, each agent needs its own token and is recorded under that token's name.
 Without callers it takes no token at all, so it listens on this machine only, with or without `sign_in`.
 
-There is no approve tool. The server's instructions tell agents to preview first and show the person what would
+There is no approve tool, and none to call or lift a hold. The server's instructions tell agents to preview first and show the person what would
 happen.

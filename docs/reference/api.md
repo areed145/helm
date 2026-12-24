@@ -15,11 +15,14 @@ anyone else is refused. With only the shared token, or none, they are needed and
 | `POST /commands/preview` | Dry run: `target`, `action`, `params` |
 | `POST /commands` | Request: `target`, `action`, `params`, `requested_by`, `reason`, `case_id`, `correlation`, `causation` (the id of the message that caused the request) |
 | `GET /commands?state=&target=&owner=&limit=` | Commands, newest first. `owner` keeps those someone has to follow |
-| `GET /commands/{id}` | One command with its audit rows |
+| `GET /commands/{id}` | One command with its audit rows. Here and in the list, a waiting command has its `holds` |
 | `POST /commands/{id}/approve` | `{"by": ..., "note": ...}` |
 | `POST /commands/{id}/reject` | `{"by": ..., "note": ...}` |
 | `POST /commands/{id}/cancel` | `{"by": ...}`, its `owner` only: who asked for it, until it is reassigned |
 | `POST /commands/{id}/reassign` | `{"to": ..., "by": ..., "from": ..., "handover_id": ...}`: give a waiting command to another person. Its owner can, or a service carrying out a handover; an agent can't. `requested_by` doesn't change |
+| `POST /holds` | `{"command_id" or "target" or "site": ..., "by": ..., "reason": ...}`: stop one waiting command, every command to an entity, or every command at a site. Any person may; `reason` is optional. What is on hold already answers with the hold it has |
+| `GET /holds?active=&limit=` | What is on hold now, newest first; `active=false` also lists holds that ended |
+| `POST /holds/{id}/lift` | `{"by": ..., "reason": ...}`: end a hold. `reason` is needed, and so is someone who may approve what it stops |
 | `GET /audit?command=&limit=` | Audit rows |
 | `GET /audit/verify` | Check the hash chain |
 | `GET /api/policies` | The policies, in order |
@@ -27,10 +30,10 @@ anyone else is refused. With only the shared token, or none, they are needed and
 | `PUT /api/setups/{site}?dry_run=&by=` | Set a site up, or change it, without a restart. See [Set up a site](../how-to/set-up-a-site.md). Answers `{"site", "changed", "names", "warnings"}`; `dry_run=true` only checks. 409 when a policy's name is taken or an adapter isn't here, 422 when it doesn't load |
 | `DELETE /api/setups/{site}?by=` | Take everything a site added away |
 | `GET /api/me` | Who this request is from: `name` (null if the token doesn't say), `kind`, `roles`, `may` |
-| `GET /api/info` | Site, Relay connection, unsent and refused events, adapters, policies, audit check |
+| `GET /api/info` | Site, Relay connection, holds, unsent and refused events, adapters, policies, audit check |
 | `GET /healthz` | Liveness: 200 while it can answer. `ok` is false, with a `detail`, while an event is refused by its check or a site's setup is left out |
 
 Errors: `401` for no token or one that proves nothing, `403` for a good token that may not do this or names someone
 else, `503` when the sign-in provider's keys can't be read, `404` for an unknown command, `409` for a decision that can't be made (approving your own command or one you have
 owned, approving twice, reassigning someone else's, a command that is no longer pending, an
-agent or a service approving or rejecting), `422` for a malformed request.
+agent or a service approving, rejecting, holding or lifting a hold, approving what is on hold, lifting a hold without the role), `422` for a malformed request.

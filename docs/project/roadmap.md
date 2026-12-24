@@ -8,6 +8,7 @@ labeled `helm`. The [Ops OS roadmap](https://areed145.github.io/relay/ops-os/roa
 | Piece | State |
 |---|---|
 | Commands, states, approvals with roles, reject, cancel, expiry | Built, tested |
+| [Holds](../explanation/commands.md#holds) on a command, an entity or a site | Built, tested |
 | Policies: first match, refuse by default, limits, `window`, `lockout` and `site_reachable` interlocks, rate limits | Built, tested |
 | Dry runs (preview) | Built, tested |
 | Adapters: `log`, `homeassistant` | Built; Home Assistant tested against a fake server |

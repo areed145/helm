@@ -31,6 +31,9 @@ second person will do. Two rules hold under every policy, and no policy can turn
   command that should run without a person gets a policy with no approvals instead.
 - **The requester never approves their own command.**
 
+Any person can put a command, an entity or a site [on hold](commands.md#holds), whatever the policy says. Lifting the hold
+takes someone who may approve.
+
 ## Limits
 
 Per parameter: `min`, `max`, `allowed` (a list of values) and `required`. A non-number against `min` or `max` fails.

@@ -20,7 +20,8 @@ from .signin import Door, May
 INSTRUCTIONS = """Helm carries out commands on equipment (lights, locks, HVAC, valves) safely. Every command needs a
 policy that allows it, passes limits and interlocks, and may need a person's approval before it runs. Always call
 preview first and show the person what would happen. request_command only asks; it does not guarantee anything runs.
-You cannot approve commands. Targets are Lattice entity ids."""
+You cannot approve commands, nor call or lift a hold: while one is on, commands to what it is on are blocked, so tell the
+person and don't ask again until it is lifted. Targets are Lattice entity ids."""
 
 
 def agent_name(given: str) -> str:
@@ -75,13 +76,18 @@ def build_server(svc: HelmService) -> Any:
                                   case_id=case_id)).model_dump(mode="json")
 
     @mcp.tool
-    def get_command(command_id: str) -> dict[str, Any]:
-        """One command with its audit trail."""
-        return svc.get(command_id).model_dump(mode="json") | {"audit": svc.audit.entries(command_id)}
+    async def get_command(command_id: str) -> dict[str, Any]:
+        """One command with its audit trail, and the holds on it while it waits."""
+        return (await svc.shown([svc.get(command_id)]))[0] | {"audit": svc.audit.entries(command_id)}
 
     @mcp.tool
-    def pending_commands() -> list[dict[str, Any]]:
-        """Commands waiting for approval."""
-        return [c.model_dump(mode="json") for c in svc.commands(CommandState.PENDING)]
+    async def pending_commands() -> list[dict[str, Any]]:
+        """Commands waiting for approval, each with the holds on it."""
+        return await svc.shown(svc.commands(CommandState.PENDING))
+
+    @mcp.tool
+    def active_holds() -> list[dict[str, Any]]:
+        """What people have on hold now: a command, an entity or a whole site. Nothing on hold runs."""
+        return [h.model_dump(mode="json") for h in svc.holds.active()]
 
     return mcp
