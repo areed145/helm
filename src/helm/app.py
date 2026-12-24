@@ -16,12 +16,12 @@ from typing import Any
 import httpx
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from . import __version__
 from .config import Config
 from .db import Database
-from .models import Command, CommandState
+from .models import Command, CommandState, Hold
 from .node import make_bus, mount_basics
 from .service import CommandError, HelmService
 from .setups import Setup, SetupError, Stored
@@ -60,11 +60,30 @@ class ReassignIn(BaseModel):
     handover_id: str | None = Field(None, description="The Dispatch handover this carries out")
 
 
+class HoldIn(BaseModel):
+    command_id: str | None = Field(None, description="One waiting command")
+    target: str | None = Field(None, description="Every command to one Lattice entity")
+    site: str | None = Field(None, description="Every command at one site")
+    by: str | None = Field(None, description="Needed unless the token says who is asking")
+    reason: str = ""
+
+    @model_validator(mode="after")
+    def _one_thing(self) -> HoldIn:
+        if sum(bool(v and v.strip()) for v in (self.command_id, self.target, self.site)) != 1:
+            raise ValueError("a hold is on one thing: give a command_id, a target or a site")
+        return self
+
+
+class LiftIn(BaseModel):
+    reason: str = Field(description="Why it is safe to go on")
+    by: str | None = Field(None, description="Needed unless the token says who is asking")
+
+
 def build_service(cfg: Config) -> HelmService:
     return HelmService(cfg, Database(cfg.store), make_bus(cfg))
 
 
-async def call(fn: Callable[[], Awaitable[Command]]) -> dict[str, Any]:
+async def call(fn: Callable[[], Awaitable[Command | Hold]]) -> dict[str, Any]:
     try:
         return (await fn()).model_dump(mode="json")
     except LookupError as e:
@@ -178,13 +197,15 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
     @app.get("/commands")
     async def commands(who: Reader, state: CommandState | None = None, target: str | None = None,
                        owner: str | None = None, limit: int = Query(100, ge=1, le=1000)) -> list[dict[str, Any]]:
-        return [c.model_dump(mode="json") for c in svc.commands(state, target, limit, owner)]
+        return await svc.shown(svc.commands(state, target, limit, owner))
 
     @app.get("/commands/{command_id}")
     async def command(who: Reader, command_id: str) -> dict[str, Any]:
-        async def go() -> Command:
-            return svc.get(command_id)
-        return await call(go) | {"audit": svc.audit.entries(command_id)}
+        try:
+            [cmd] = await svc.shown([svc.get(command_id)])
+        except LookupError as e:
+            raise HTTPException(404, str(e)) from e
+        return cmd | {"audit": svc.audit.entries(command_id)}
 
     @app.post("/commands/{command_id}/approve")
     async def approve(who: Decider, command_id: str, body: DecisionIn) -> dict[str, Any]:
@@ -207,6 +228,24 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
         by = who.named(body.by, "by")
         return await call(lambda: svc.reassign(command_id, body.to, by, owner=body.owner, handover_id=body.handover_id,
                                                by_id=who.id))
+
+    @app.get("/holds")
+    async def holds(who: Reader, active: bool = True, limit: int = Query(100, ge=1, le=1000)) -> list[dict[str, Any]]:
+        """What is on hold now, newest first; with ``active=false``, holds that ended too."""
+        return [h.model_dump(mode="json") for h in (svc.holds.active()[:limit] if active else svc.holds.all(limit))]
+
+    @app.post("/holds", status_code=201)
+    async def hold(who: Decider, body: HoldIn) -> dict[str, Any]:
+        """Stop a waiting command, or every command to an entity or at a site. Any person may; it needs no reason."""
+        by = who.named(body.by, "by")
+        return await call(lambda: svc.hold(by, command_id=body.command_id, target=body.target, site=body.site,
+                                           reason=body.reason, by_id=who.id))
+
+    @app.post("/holds/{hold_id}/lift")
+    async def lift(who: Decider, hold_id: str, body: LiftIn) -> dict[str, Any]:
+        """End a hold. It takes a reason, and someone who may approve what it stops."""
+        by = who.named(body.by, "by")
+        return await call(lambda: svc.lift(hold_id, by, body.reason, roles=who.roles, by_id=who.id))
 
     @app.get("/audit")
     async def audit(who: Reader, command: str | None = None, limit: int = Query(200, ge=1, le=5000)) -> list[dict[str, Any]]:

@@ -32,6 +32,32 @@ Agents get no approve tool over MCP, and Helm refuses an agent's or a service's 
 for people. With [sign-in](../how-to/sign-in.md), "the requester" and "distinct people" rest on who signed in, not on a
 name in the request, and hold even if a person's name changes in between.
 
+## Holds
+
+A **hold** stops commands without deciding them. Stopping is cheap and going on takes agreement, so the two ends differ:
+
+| | Who | Reason |
+|---|---|---|
+| Call a hold | Any person | Optional |
+| Lift it | Someone who may approve what it stops | Needed |
+
+Agents and services can do neither. A hold is on one of three things:
+
+- **One waiting command.** It stays `pending`, can't be approved, and can still be rejected or cancelled. Its approval
+  window keeps running, so it expires on time. The hold ends when the command does. Whoever could approve the command can
+  lift it, so not whoever asked for it.
+- **An entity.** Commands that wait can't be approved, and new ones are `blocked`, also those that need no approval. It
+  covers that Lattice id only, not what is inside or below it.
+- **A site.** The same, for everything at the site. Helm finds a target's site in
+  [Lattice](../reference/configuration.md). When it can't tell, a hold on any site stops the command.
+
+A hold on an entity or a site is lifted by someone with an `approvers` role in a policy that covers it. If those policies
+name no role, any person can. Each person's hold is their own: with two on the same thing, both have to be lifted.
+
+Lifting runs nothing. A command that waited still needs its approvals, and a blocked one has to be asked for again. A
+command already handed to its adapter can't be held. One that is caught while Helm makes its last checks is blocked, also
+when the new hold is on another site, because there is no time left to ask where the target is.
+
 ## Whose it is
 
 A command has an **owner**: the person who follows it, and the only one who can cancel it. That is whoever asked for it,

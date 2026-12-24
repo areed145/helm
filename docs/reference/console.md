@@ -10,8 +10,8 @@ through [Conn](https://areed145.github.io/conn/) or the [HTTP API](api.md).
 
 | Tab | Key | Shows |
 |---|---|---|
-| Home | `1` | What needs a look (a broken audit log, Relay away, refused events, commands that failed or were blocked in the last day, commands that wait), then the first waiting and newest commands, and this Helm's adapters |
-| Waiting | `2` | Commands that wait for approval, and how long is left |
+| Home | `1` | What needs a look (a broken audit log, Relay away, refused events, commands that failed or were blocked in the last day, holds that are on, commands that wait), then the first waiting and newest commands, and this Helm's adapters |
+| Waiting | `2` | Commands that wait for approval, who has them on hold, and how long is left |
 | Commands | `3` | The newest 200 commands in every state, and why any was blocked, rejected or failed |
 | Policies | `4` | The [policies](../explanation/policies.md) in the order they decide, with their limits and interlocks |
 | Setups | `5` | What each site [adds to this node](../how-to/set-up-a-site.md) |

@@ -21,6 +21,7 @@ from textual import on, work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical, VerticalScroll
+from textual.css.query import NoMatches
 from textual.screen import ModalScreen
 from textual.theme import Theme
 from textual.widget import Widget
@@ -91,7 +92,7 @@ LISTS: dict[str, List] = {
     "waiting": List(
         "Waiting",
         "/commands",
-        ("action", "on", "requested_by", "reason", "approved", "expires"),
+        ("action", "on", "requested_by", "reason", "approved", "on_hold", "expires"),
         ("action", "on", "expires"),
         "id",
         "nothing waits for approval",
@@ -351,6 +352,8 @@ class HelmConsole(Switching[None]):
                 self.rows[tid] = await self._list(tid)
                 self._draw(tid)
             self._summary(tid)
+        except NoMatches:  # the console was closed while Helm was answering
+            return
         except Unreachable as e:
             self.say(str(e), BAD)
         except (KeyError, TypeError, AttributeError):

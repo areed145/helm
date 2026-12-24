@@ -27,6 +27,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Holds (areed145/relay#69). `POST /holds` stops one waiting command, every command to an entity, or every command at a
+  site. Any person may call one, and it needs no reason; agents and services can't. A held command can't be approved or
+  run, its approval window keeps running, and a new command to a held entity or site is blocked. `POST /holds/{id}/lift`
+  takes a reason and someone who may approve, and runs nothing by itself. Commands list their `holds`, both changes are in
+  the audit log, and Relay hears `control.hold.placed` and `control.hold.lifted`. **When upgrading,** register the two
+  kinds at the hub, and upgrade every Helm that shares a database together: an older one runs what is on hold.
+
 - `0` in the terminal console goes to another piece's, in the same browser tab, once `OPS_OS_LINKS` says where the pieces are
   (areed145/relay#193, #31). A phone's key bar has a button for it.
 - A terminal console: `helm` with no command, and in the browser at `/`, on a computer or a phone. It shows what waits for approval, commands, policies, what each site adds and the audit log. It only shows things: nothing in it asks for or decides a command. The web page moves to `/web`. `http.console`, `http.console_sign_in` and `http.consoles` set how it is served (#29).
