@@ -34,6 +34,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `GET /actions?target=` and the MCP tool `actions_for` list what can be asked of one entity, each with the approvals it needs, what
+  would stop it, whether your own approval would count and what is expected after (areed145/relay#33). An adapter offers them with an optional `offers`; the Home Assistant
+  one offers what switches the entity.
 - `own_approval` in a policy lists the targets where the requester's own approval counts, for a person with one of the policy's
   `approvers` roles (#37). Empty by default. It doesn't lift a hold someone else put on their command. A command and a preview say it as `own_approval`.
 - Whether a command took effect (areed145/relay#56). After its adapter succeeds, Helm watches the target's last value on Relay

@@ -43,6 +43,9 @@ class Adapter(Protocol):
 
     async def execute(self, cmd: Command) -> dict[str, Any]: ...
 
+    # An adapter may also have ``async def offers(self, target: str) -> list[str]``: the actions that make sense for a
+    # target and need no params, such as ``light.turn_on``. Helm then lists them for a person to ask for.
+
 
 def _env(v: str) -> str:
     """``${NAME}`` reads the environment, so secrets stay out of config files."""
@@ -127,6 +130,11 @@ class HomeAssistantAdapter:
         if known := [t for t, e in self.entities.items() if e == entity]:  # a policy may name only that one
             raise AdapterError(f"{entity} is {known[0]} in adapter {self.name!r}, so ask for that")
         return entity
+
+    async def offers(self, target: str) -> list[str]:
+        """The services that switch this kind of entity. Only those Helm can see the effect of."""
+        domain = (await self._entity(target)).partition(".")[0]
+        return [a for a in _AFTER if a.startswith(domain + ".")]
 
     async def _request(self, cmd: Command) -> tuple[str, dict[str, Any]]:
         domain, _, service = cmd.action.partition(".")
