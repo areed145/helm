@@ -20,7 +20,7 @@ from .adapters import Adapter, AdapterError, build_adapter
 from .audit import AuditLog
 from .bus import Bus, Outbox
 from .config import Config
-from .confirm import EVERY, LOOK, judge, same, seen, when
+from .confirm import EVERY, LOOK, clock_s, judge, same, seen, when
 from .db import Database, dumps, iso, loads, now, parse_time
 from .holds import Held, HoldStore, cause, new_hold, on
 from .models import ActorKind, Approval, Command, CommandState, Confirmation, ConfirmState, Expected, Hold, Owner
@@ -83,6 +83,7 @@ class HelmService:
         for site, why in self.left_out.items():
             log.error("%s's setup is left out: %s", site, why)
         self._tasks: list[asyncio.Task[None]] = []
+        self._unheard: dict[str, datetime] = {}  # a command Relay was asked about in vain -> since when
 
     # -- lifecycle -------------------------------------------------------------------------------------------
     async def start(self) -> None:
@@ -522,7 +523,8 @@ class HelmService:
                 _, value = before
                 cmd.confirmation = Confirmation(expected=cmd.expected, until=now() + parse_duration(policy.confirm.within),
                                                 since=since, before=when(value) if value else None,
-                                                already=value is not None and same(value["value"], cmd.expected.value))
+                                                already=value is not None and same(value["value"], cmd.expected.value),
+                                                clock_s=clock_s(result))
             self._save(cmd)
             succeeded = self._event(cmd, "succeeded", "helm", causation=started, result=result)
             if cmd.confirmation:
@@ -547,10 +549,10 @@ class HelmService:
             return None
         try:
             states = await asyncio.wait_for(self.bus.state(cmd.target), LOOK)
-        except Exception as e:
+            return None if states is None else (True, seen(states, cmd.expected))
+        except Exception as e:  # nor may an answer that makes no sense stop the look at other commands
             log.warning("no last value of %s: Relay did not answer (%s)", cmd.target, type(e).__name__)
             return False, None
-        return None if states is None else (True, seen(states, cmd.expected))
 
     async def confirm(self, at: datetime | None = None) -> list[str]:
         """Look once whether each command that just ran took effect. Returns those that are settled, either way. What
@@ -562,8 +564,16 @@ class HelmService:
         for (cmd, succeeded), look in zip(waiting, looks, strict=True):
             assert cmd.confirmation is not None
             heard, value = look or (False, None)
-            cmd.confirmation = judge(cmd.confirmation, value, heard, at or now())
+            looked = at or now()
+            unheard, ahead_s = None if heard else self._unheard.setdefault(cmd.id, looked), cmd.confirmation.ahead_s
+            cmd.confirmation = judge(cmd.confirmation, value, heard, looked, unheard)
+            if heard or cmd.confirmation.state is not ConfirmState.WAITING:
+                self._unheard.pop(cmd.id, None)
             if cmd.confirmation.state is ConfirmState.WAITING:
+                if cmd.confirmation.ahead_s != ahead_s:  # kept, since later that value looks like one from after the command
+                    with self.db.transaction():
+                        if self.db.query("SELECT 1 FROM helm_unconfirmed WHERE command_id = ?", (cmd.id,)):
+                            self._save(cmd)
                 continue
             with self.db.transaction():
                 if not self.db.execute("DELETE FROM helm_unconfirmed WHERE command_id = ?", (cmd.id,)):

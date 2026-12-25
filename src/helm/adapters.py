@@ -14,14 +14,21 @@ as OPC UA writes through a DMZ broker, are planned plug-ins.
 
 from __future__ import annotations
 
+import logging
 import os
 import re
+from datetime import UTC, timedelta
+from email.utils import parsedate_to_datetime
 from typing import Any, Protocol
 
 import httpx
 
+from .confirm import SKEW
+from .db import now
 from .models import Command
 from .plugins import load
+
+log = logging.getLogger("helm.adapters")
 
 
 class AdapterError(RuntimeError):
@@ -88,6 +95,21 @@ _AFTER = {
     "cover.open_cover": "open", "cover.close_cover": "closed",
     "valve.open_valve": "open", "valve.close_valve": "closed",
 }  # fmt: skip
+
+
+def _clock(r: httpx.Response) -> dict[str, float]:
+    """``clock_s``: how far ahead of Helm's the clock is that dated this answer, when that is enough to matter."""
+    try:
+        there = parsedate_to_datetime(r.headers["date"])
+    except (KeyError, ValueError):
+        return {}
+    if there.tzinfo is None:
+        there = there.replace(tzinfo=UTC)
+    ahead = (there + timedelta(seconds=0.5) - now()).total_seconds()  # it is in whole seconds, rounded down
+    if abs(ahead) <= SKEW.total_seconds():
+        return {}
+    log.warning("the clock at %s is %.0f s %s Helm's", r.request.url.host, abs(ahead), "ahead of" if ahead > 0 else "behind")
+    return {"clock_s": round(ahead, 1)}
 
 
 class HomeAssistantAdapter:
@@ -164,7 +186,7 @@ class HomeAssistantAdapter:
             r = await http.post(path, json=body)
         if r.status_code >= 400:
             raise AdapterError(f"Home Assistant answered {r.status_code}: {r.text[:300]}")
-        return {"status": r.status_code, "changed": r.json() if r.content else []}
+        return {"status": r.status_code, "changed": r.json() if r.content else []} | _clock(r)
 
 
 def build_adapter(name: str, raw: dict[str, Any], finder: EntityFinder | None = None) -> Adapter:

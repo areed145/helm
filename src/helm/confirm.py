@@ -19,15 +19,16 @@ policy, which can name a better witness: the door's own sensor instead of the lo
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from math import isfinite
 from typing import Any
 
 from .models import Confirmation, ConfirmState, Expected
 
 EVERY = 1.0  # seconds between two looks
 LOOK = 3.0  # seconds to wait for Relay to say a last value
-SKEW = timedelta(seconds=5)  # how far the clock of a site may be from Helm's
-PATIENCE = timedelta(minutes=5)  # past the deadline, while Relay doesn't answer
+SKEW = timedelta(seconds=5)  # how far the clock of a site may be from Helm's before it counts
+PATIENCE = timedelta(minutes=5)  # past the deadline, or the first look without an answer, while Relay doesn't answer
 
 
 def same(a: Any, b: Any) -> bool:
@@ -49,35 +50,62 @@ def seen(states: list[dict[str, Any]], want: Expected) -> dict[str, Any] | None:
              if (want.ref is None or c.get("ref") == want.ref) and (want.component is None or name == want.component)]
     if not found or not all(same(c["value"], found[0]["value"]) for c in found):
         return None
-    newest: dict[str, Any] = max(found, key=when)
+    never = datetime.min.replace(tzinfo=UTC)
+    newest: dict[str, Any] = max(found, key=lambda c: when(c) or never)
     return newest
 
 
-def when(value: dict[str, Any]) -> datetime:
-    """When a last value was true, by the clock of whoever said it."""
-    return datetime.fromisoformat(str(value["time"]))
+def _time(t: Any) -> datetime | None:
+    try:
+        at = datetime.fromisoformat(t)
+    except (TypeError, ValueError):
+        return None
+    return at if at.tzinfo else at.replace(tzinfo=UTC)
 
 
-def judge(c: Confirmation, value: dict[str, Any] | None, heard: bool, at: datetime) -> Confirmation:
+def when(value: dict[str, Any]) -> datetime | None:
+    """When a last value came to be so, by the clock of whoever said it, or None if that can't be read. An old value that is
+    said again has a new ``time``, so what the source says about when it ``changed`` goes first."""
+    return _time(value.get("changed")) or _time(value.get("time"))
+
+
+def clock_s(result: Any) -> float:
+    """How far ahead of Helm's the equipment's clock is, as an adapter may say in its result. 0 when it doesn't."""
+    s = result.get("clock_s") if isinstance(result, dict) else None
+    return float(s) if isinstance(s, int | float) and not isinstance(s, bool) and isfinite(s) else 0.0
+
+
+def judge(c: Confirmation, value: dict[str, Any] | None, heard: bool, at: datetime,
+          unheard: datetime | None = None) -> Confirmation:
     """The confirmation after one more look.
 
-    Proof is a value from after the command, by its own time and not by when it got here: after a link drop, old ones arrive
-    late. What was there before proves nothing while a newer one may still come, since it can be the state that the command
-    before this one is about to change. At the deadline it counts if it was as asked all along and Relay calls it good:
-    equipment that is already so has nothing to report. Without an answer from Relay Helm looks for a while longer."""
+    Proof is a value that came to be so after the command, by its own time and not by when it got here: after a link drop, old
+    ones arrive late. What was there before proves nothing while a newer one may still come, since it can be the state that the
+    command before this one is about to change. At the deadline it counts if it was as asked all along and Relay calls it good:
+    equipment that is already so has nothing to report. Without an answer from Relay Helm looks for a while longer, counted
+    from ``unheard``, its first look that got none.
+
+    Times are compared by the site's clock, as far as the adapter said how that differs. A value from the future shows that a
+    clock is ahead by more than Helm knows, and then its times prove nothing."""
     out = c.model_copy()
     if heard:
         out.saw = value["value"] if value else None
     right = heard and value is not None and same(value["value"], c.expected.value)
+    quality = value.get("quality") if value else None
+    clock = timedelta(seconds=c.clock_s)
+    since, until = c.since + clock, c.until + clock
     t = when(value) if value else None
-    after = t is not None and t >= c.since - SKEW and (c.before is None or t > c.before)
-    missed = after and t is not None and t > c.until + SKEW  # it changed since; what it was in time isn't known
-    if right and value and after and not missed and value["quality"] != "bad":
+    if t and t > at + clock + SKEW and out.ahead_s is None:
+        out.ahead_s = round((t - at - clock).total_seconds())
+    newer = t is not None and (c.before is None or t > c.before)
+    after = newer and t is not None and t >= since - SKEW
+    missed = after and t is not None and t > until + SKEW  # it changed since; what it was in time isn't known
+    if right and after and not missed and out.ahead_s is None and quality != "bad":
         out.state, out.at = ConfirmState.CONFIRMED, at
         return out
-    if at < c.until or (not heard and at < c.until + PATIENCE):
+    if at < c.until or (not heard and at < max(c.until, unheard or at) + PATIENCE):
         return out
-    if right and value and not after and c.already and value["quality"] == "good":
+    if right and not newer and c.already and quality == "good":
         out.state, out.at, out.why = ConfirmState.CONFIRMED, at, "it was already so"
         return out
     name = c.expected.ref or c.expected.component
@@ -86,12 +114,19 @@ def judge(c: Confirmation, value: dict[str, Any] | None, heard: bool, at: dateti
         out.why = "Relay did not answer"
     elif value is None:
         out.why = f"Relay has no one last value of {name}"
-    elif missed:
+    elif t is None:
+        out.why = f"{name} is {value['value']}, and since when can't be read"
+    elif missed and out.ahead_s is None:
         out.why = f"Helm couldn't look in time, and {name} has changed since"
     elif not right:
         out.why = f"{name} is {value['value']}, not {c.expected.value}"
+    elif newer and out.ahead_s is not None:
+        out.why = f"{name} is {value['value']}, but its clock is ahead of Helm's by {out.ahead_s} s or more"
+    elif newer and not after:
+        out.why = (f"{name} became {value['value']} {(since - t).total_seconds():.0f} s before the command by its own clock: "
+                   "an old report that came late, or a clock that is behind")
     elif after or c.already:
-        out.why = f"{name} was last {value['value']}, and that value is {value['quality']}"
+        out.why = f"{name} was last {value['value']}, and that value is {quality}"
     else:
         out.why = f"{name} was last {value['value']} before the command, and nothing newer came"
     return out

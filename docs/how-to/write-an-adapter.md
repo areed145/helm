@@ -16,7 +16,9 @@ It has two async methods, each taking the `Command` and returning a dict that go
   or `{"ref": "light.porch", "value": "on"}` with the name its source uses on Relay. Helm watches for it to
   [confirm the command](../explanation/commands.md#did-it-take-effect).
 - `execute(cmd)`: do it. Raise `AdapterError` if the equipment refuses; the command ends `failed`, and Helm never
-  retries it on its own.
+  retries it on its own. What it returns is kept as the command's `result`. If the equipment tells its time and that differs from
+  Helm's by more than 5 seconds, return the difference as `clock_s`, in seconds and positive when it is ahead. Helm needs it to
+  tell a value from after the command from one before.
 
 ```python
 from typing import Any
