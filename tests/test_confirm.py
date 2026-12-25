@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import timedelta
+from email.utils import format_datetime
 from typing import Any
 
 import httpx
@@ -14,7 +15,7 @@ from helm.adapters import HomeAssistantAdapter
 from helm.bus import MemoryBus
 from helm.confirm import PATIENCE, same
 from helm.db import Database, now
-from helm.models import Command, ConfirmState
+from helm.models import Command, CommandState, ConfirmState
 from helm.policy import Confirm
 from helm.service import HelmService
 
@@ -26,24 +27,29 @@ LATER = timedelta(seconds=31)
 class House:
     """A pretend Home Assistant and the last values Relay has of it: a lock that turns, or jams."""
 
-    def __init__(self, db: Database | None = None, lock: str = "unlocked", **policy: Any) -> None:
+    def __init__(self, db: Database | None = None, lock: str = "unlocked", ahead: float | None = None, **policy: Any) -> None:
         self.bus = MemoryBus("helm", "lake")
-        self.n, self.sent = 0, 0
+        self.n, self.sent, self.ahead = 0, 0, ahead or 0
         self.say(lock, ago=600)
 
         def turn(req: httpx.Request) -> httpx.Response:
             self.sent += 1
-            return httpx.Response(200, json=[])
+            there = {} if ahead is None else {"Date": format_datetime(now() + timedelta(seconds=ahead), usegmt=True)}
+            return httpx.Response(200, json=[], headers=there)
 
         ha = HomeAssistantAdapter("lake", "http://ha", "t", {"ent_DOOR": "lock.front"}, transport=httpx.MockTransport(turn))
         cfg = config(policies=[{"name": "locks", "match": {"action": "lock.*"}, **policy}])
         self.svc = HelmService(cfg, db or Database("memory"), self.bus, adapters={"house": ha})
 
     def say(self, value: str, quality: str = "good", component: str = "lock", ref: str = "lock.front",
-            ago: float = 0) -> None:
+            ago: float = 0, changed: float | None = None, source: str = "home-assistant") -> None:
+        """``ago`` is when it was said, and ``changed`` when it came to be so, in seconds before now by the site's clock."""
         self.n += 1
-        shown = {"value": value, "quality": quality, "ref": ref, "message": f"m{self.n}"}
-        shown["time"] = (now() - timedelta(seconds=ago)).isoformat()
+        shown = {"value": value, "quality": quality, "ref": ref, "message": f"m{self.n}", "source": source}
+        there = now() + timedelta(seconds=self.ahead if source == "home-assistant" else 0)
+        shown["time"] = (there - timedelta(seconds=ago)).isoformat()
+        if changed is not None:
+            shown["changed"] = (there - timedelta(seconds=changed)).isoformat()
         had = (self.bus.last or {}).get("ent_DOOR") or [{"site": "lake", "entity": "ent_DOOR", "components": {}, "stale": {}}]
         had[0]["components"][component] = shown
         self.bus.last = {"ent_DOOR": had}
@@ -162,7 +168,8 @@ async def test_an_old_report_that_arrives_late_is_not_proof() -> None:
     house.say("locked", ago=300)
     assert await house.svc.confirm() == []
     assert await house.svc.confirm(now() + LATER) == [c.id]
-    assert house.now(c) == (ConfirmState.UNCONFIRMED, "lock.front was last locked before the command, and nothing newer came")
+    assert house.now(c) == (ConfirmState.UNCONFIRMED, "lock.front became locked 300 s before the command by its own clock: "
+                            "an old report that came late, or a clock that is behind")
 
 
 async def test_the_same_reading_sent_again_is_not_proof() -> None:
@@ -189,6 +196,118 @@ async def test_what_happened_long_after_a_command_says_nothing_about_it() -> Non
     house.say("locked", ago=-10)  # in time, though Helm looks late
     await house.svc.confirm(now() + timedelta(hours=2))
     assert house.now(c) == (ConfirmState.CONFIRMED, None)
+
+
+async def test_after_a_long_restart_relay_gets_its_time_to_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Helm was down for two hours and looks before it is connected (#39)."""
+    house = House()
+    c = await house.ask()
+    house.say("locked", ago=-10)
+    answer, back = house.bus.state, now() + timedelta(hours=2)
+
+    async def away(entity: str) -> list[dict[str, Any]]:
+        raise ConnectionError
+
+    monkeypatch.setattr(house.bus, "state", away)
+    assert await house.svc.confirm(back) == [] == await house.svc.confirm(back + timedelta(minutes=4))
+    monkeypatch.setattr(house.bus, "state", answer)
+    assert await house.svc.confirm(back + timedelta(minutes=4, seconds=1)) == [c.id]
+    assert house.now(c) == (ConfirmState.CONFIRMED, None)
+
+
+async def test_an_old_state_said_again_is_not_proof() -> None:
+    """The bridge reads the door again before the unlock shows, and then the lock jams (#39)."""
+    house = House()
+    house.say("locked", ago=600, changed=600)
+    c = await house.ask("lock.unlock")
+    jam = await house.ask()
+    house.say("locked", changed=600)
+    assert await house.svc.confirm() == []
+    house.say("jammed", changed=0)
+    await house.svc.confirm(now() + LATER)
+    assert house.now(jam) == (ConfirmState.UNCONFIRMED, "lock.front is jammed, not locked")
+    assert house.now(c)[0] is ConfirmState.UNCONFIRMED
+    ok = await house.ask()
+    house.say("locked", changed=0)
+    assert await house.svc.confirm() == [ok.id]
+
+
+@pytest.mark.parametrize("ahead", [-90, -20, 20, 90])
+async def test_a_sites_clock_that_differs_is_reckoned_with(ahead: float) -> None:
+    house = House(ahead=ahead)
+    c = await house.ask()
+    assert abs((c.result or {})["clock_s"] - ahead) <= 1
+    house.say("locked", ago=60)  # someone did that a minute ago, and it comes late
+    assert await house.svc.confirm() == []
+    house.say("locked")
+    assert await house.svc.confirm() == [c.id] and house.now(c) == (ConfirmState.CONFIRMED, None)
+    late = await house.ask("lock.unlock")
+    house.say("unlocked", ago=-60)
+    await house.svc.confirm(now() + timedelta(hours=1))
+    assert "changed since" in str(house.now(late)[1])
+
+
+@pytest.mark.parametrize("ahead", [-90, 90])
+async def test_a_witness_goes_by_its_own_clock(ahead: float) -> None:
+    """The policy can name one that another system watches, whose clock is right."""
+    for source, ref in (("plc", "bolt7"), ("home-assistant", "binary_sensor.bolt")):
+        house = House(ahead=ahead, confirm={"component": "bolt", "value": "thrown"})
+        house.say("open", component="bolt", ref=ref, source=source, ago=600)
+        c = await house.ask()
+        house.say("thrown", component="bolt", ref=ref, source=source, ago=60)  # from before the command
+        assert await house.svc.confirm() == []
+        house.say("thrown", component="bolt", ref=ref, source=source)
+        assert await house.svc.confirm() == [c.id] and house.now(c) == (ConfirmState.CONFIRMED, None), source
+
+
+async def test_a_clock_nobody_told_helm_about_is_said_and_proves_nothing() -> None:
+    house = House()  # its answer has no time in it
+    house.ahead = 40
+    c = await house.ask()
+    house.say("locked", ago=20)  # from before the command, and it looks like after
+    assert await house.svc.confirm() == [] == await house.svc.confirm(now() + timedelta(seconds=25))
+    await house.svc.confirm(now() + LATER)
+    state, why = house.now(c)
+    assert state is ConfirmState.UNCONFIRMED and why == "lock.front is locked, but its clock is ahead of Helm's by 20 s or more"
+    house.ahead = -40
+    house.say("unlocked", ago=60)
+    c = await house.ask()
+    house.say("locked")
+    await house.svc.confirm(now() + LATER)
+    assert "40 s before the command by its own clock" in str(house.now(c)[1])
+
+
+async def test_a_clock_a_little_off_is_not_worth_a_word() -> None:
+    assert "clock_s" not in ((await House(ahead=2).ask()).result or {})
+    assert "clock_s" not in ((await House().ask()).result or {})
+
+
+@pytest.mark.parametrize("odd", ["a while ago", None, 7, "2026-12-20T10:00:00"])
+async def test_a_time_that_cant_be_read_stops_nothing_else(odd: Any) -> None:
+    house = House()
+    house.svc.adapters["house"].entities["ent_GATE"] = "lock.gate"  # type: ignore[attr-defined]
+    last = house.bus.last
+    assert last is not None
+    gate = {"value": "locked", "quality": "good", "ref": "lock.gate", "time": odd}
+    last["ent_GATE"] = [{"site": "lake", "entity": "ent_GATE", "components": {"lock": gate}, "stale": {}}]
+    bad = await house.svc.request("ent_GATE", "lock.unlock", requested_by="adam")
+    gate["value"] = "unlocked"
+    good = await house.ask()
+    house.say("locked")
+    house.bus.last["ent_GATE"] = last["ent_GATE"]  # type: ignore[index]
+    assert bad.state is CommandState.SUCCEEDED
+    assert await house.svc.confirm() == [good.id]
+    assert await house.svc.confirm(now() + LATER) == [bad.id]
+    assert house.now(bad)[0] is ConfirmState.UNCONFIRMED
+
+
+async def test_an_answer_that_makes_no_sense_is_no_answer() -> None:
+    house = House()
+    c = await house.ask()
+    house.bus.last = {"ent_DOOR": [{"site": "lake"}]}
+    assert await house.svc.confirm(now() + LATER) == []
+    await house.svc.confirm(now() + LATER + PATIENCE)
+    assert house.now(c) == (ConfirmState.UNCONFIRMED, "Relay did not answer")
 
 
 async def test_two_helms_on_one_database_settle_a_command_once() -> None:

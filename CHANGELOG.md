@@ -18,6 +18,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Four ways to a wrong or missing word on whether a command took effect (#39). A Helm that was down for long gives Relay its 5 minutes
+  to answer. An old state that is only said again is no proof, with a Relay that says when a value `changed` (areed145/relay#320).
+  A site's clock that differs is reckoned with, from the time in Home Assistant's answer, and named in `why` when nobody could tell
+  Helm by how much. A time that can't be read no longer stops the look at other commands.
 - An empty `HELM_TOKEN`, such as a blank line in an env file, no longer turns off the `http.token` in the config file and leaves the API open (areed145/relay#220). With no token in the file, Helm runs open as before.
 - A command to Home Assistant can't be pointed away from its target or action (#25). Params with an `entity_id`, `device_id`, `area_id`,
   `floor_id` or `label_id` replaced the target or added to it, and an action with a `/` led to another service, so a

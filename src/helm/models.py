@@ -75,6 +75,8 @@ class Confirmation(BaseModel):
     since: datetime = Field(description="When its adapter was given the command")
     before: datetime | None = Field(None, description="The time of the last value there was then; null: none, or not known")
     already: bool = Field(False, description="Whether that value was as expected already")
+    clock_s: float = Field(0, description="How many seconds the equipment's clock is ahead of Helm's, if its adapter said so")
+    ahead_s: int | None = Field(None, description="Set when a value came from the future: a clock is ahead by this or more")
     saw: Any | None = Field(None, description="The value last seen")
     at: datetime | None = Field(None, description="When it was confirmed, or given up on")
     why: str | None = None
