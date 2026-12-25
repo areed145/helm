@@ -43,7 +43,8 @@ is this one.
 - Safety first: refuse by default. A command with no matching policy is blocked. Limits and interlocks are checked
   at request time and again right before an adapter runs. Helm never retries a command on its own.
 - Only adapters touch equipment. An adapter must implement `dry_run` without side effects.
-- Agents may preview and request, never approve. The requester can't approve their own command.
+- Agents may preview and request, never approve. The requester can't approve their own command,
+  except a person with the role, on a target the policy lists under `own_approval`.
 - The audit log is insert-only and hash-chained; nothing updates or deletes its rows. Every event also goes through
   the outbox to Relay as `control.<site>.command.*`.
 - Talk to other pieces over HTTP and Relay only; import nothing from them except `relay`. Lattice ids are targets.
