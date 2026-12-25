@@ -18,7 +18,7 @@ It has two async methods, each taking the `Command` and returning a dict that go
 - `execute(cmd)`: do it. Raise `AdapterError` if the equipment refuses; the command ends `failed`, and Helm never
   retries it on its own. What it returns is kept as the command's `result`. If the equipment tells its time and that differs from
   Helm's by more than 5 seconds, return the difference as `clock_s`, in seconds and positive when it is ahead. Helm needs it to
-  tell a value from after the command from one before.
+  tell a value from after the command from one before. It counts for values on Relay from the same source as the `acts_on` entity.
 
 ```python
 from typing import Any

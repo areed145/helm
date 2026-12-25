@@ -75,8 +75,20 @@ def clock_s(result: Any) -> float:
     return float(s) if isinstance(s, int | float) and not isinstance(s, bool) and isfinite(s) else 0.0
 
 
+def same_clock(states: list[dict[str, Any]], value: dict[str, Any] | None, acts_on: str | None) -> bool:
+    """Whether a value has its time from what the command acts on. A policy can name a witness that another system watches, by
+    another clock."""
+    if value is None or acts_on is None:
+        return False
+    for s in states:
+        here = list(s["components"].values()) + list(s.get("stale", {}).values())
+        if any(v is value for v in here):
+            return any(v.get("ref") == acts_on and v.get("source") == value.get("source") for v in here)
+    return False
+
+
 def judge(c: Confirmation, value: dict[str, Any] | None, heard: bool, at: datetime,
-          unheard: datetime | None = None) -> Confirmation:
+          unheard: datetime | None = None, their_clock: bool = True) -> Confirmation:
     """The confirmation after one more look.
 
     Proof is a value that came to be so after the command, by its own time and not by when it got here: after a link drop, old
@@ -85,14 +97,14 @@ def judge(c: Confirmation, value: dict[str, Any] | None, heard: bool, at: dateti
     equipment that is already so has nothing to report. Without an answer from Relay Helm looks for a while longer, counted
     from ``unheard``, its first look that got none.
 
-    Times are compared by the site's clock, as far as the adapter said how that differs. A value from the future shows that a
-    clock is ahead by more than Helm knows, and then its times prove nothing."""
+    Times are compared by the site's clock, as far as the adapter said how that differs and ``their_clock`` gave the value its
+    time. A value from the future shows that a clock is ahead by more than Helm knows, and then its times prove nothing."""
     out = c.model_copy()
     if heard:
         out.saw = value["value"] if value else None
     right = heard and value is not None and same(value["value"], c.expected.value)
     quality = value.get("quality") if value else None
-    clock = timedelta(seconds=c.clock_s)
+    clock = timedelta(seconds=c.clock_s if their_clock else 0)
     since, until = c.since + clock, c.until + clock
     t = when(value) if value else None
     if t and t > at + clock + SKEW and out.ahead_s is None:

@@ -40,9 +40,10 @@ confirmed with `it was already so`.
 A Helm that restarts picks up what it was watching. If it comes back after the deadline and the value has changed since, it says it couldn't
 look in time. While Relay doesn't answer, it goes on looking for 5 minutes past the deadline, or past its first look if that came later.
 
-The clocks of Helm and the site may differ by 5 seconds. When they differ by more and the adapter says so, as the Home Assistant one does,
+The clocks of Helm and the site may differ by 5 seconds. When they differ by more and the adapter says so, as the Home Assistant one does
+from the time in its answer (behind a proxy, that is often the proxy's clock),
 Helm reckons with it: the difference is in the log and in the confirmation, as `clock_s`. When nobody said so, a value from the future shows
-it. Then no time from there proves anything, so the command ends `unconfirmed` and `why` names the clock.
+it. The same goes for a witness from another system, whose clock isn't the adapter's. Then no time from there proves anything, so the command ends `unconfirmed` and `why` names the clock.
 
 Relay has to know the target by its Lattice id, so its bridge needs `entities`
 ([how](https://areed145.github.io/relay/how-to/home-deployment/)). Without that, every command ends `unconfirmed`.

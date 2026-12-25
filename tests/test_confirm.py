@@ -42,11 +42,11 @@ class House:
         self.svc = HelmService(cfg, db or Database("memory"), self.bus, adapters={"house": ha})
 
     def say(self, value: str, quality: str = "good", component: str = "lock", ref: str = "lock.front",
-            ago: float = 0, changed: float | None = None) -> None:
+            ago: float = 0, changed: float | None = None, source: str = "home-assistant") -> None:
         """``ago`` is when it was said, and ``changed`` when it came to be so, in seconds before now by the site's clock."""
         self.n += 1
-        shown = {"value": value, "quality": quality, "ref": ref, "message": f"m{self.n}"}
-        there = now() + timedelta(seconds=self.ahead)
+        shown = {"value": value, "quality": quality, "ref": ref, "message": f"m{self.n}", "source": source}
+        there = now() + timedelta(seconds=self.ahead if source == "home-assistant" else 0)
         shown["time"] = (there - timedelta(seconds=ago)).isoformat()
         if changed is not None:
             shown["changed"] = (there - timedelta(seconds=changed)).isoformat()
@@ -245,6 +245,19 @@ async def test_a_sites_clock_that_differs_is_reckoned_with(ahead: float) -> None
     house.say("unlocked", ago=-60)
     await house.svc.confirm(now() + timedelta(hours=1))
     assert "changed since" in str(house.now(late)[1])
+
+
+@pytest.mark.parametrize("ahead", [-90, 90])
+async def test_a_witness_goes_by_its_own_clock(ahead: float) -> None:
+    """The policy can name one that another system watches, whose clock is right."""
+    for source, ref in (("plc", "bolt7"), ("home-assistant", "binary_sensor.bolt")):
+        house = House(ahead=ahead, confirm={"component": "bolt", "value": "thrown"})
+        house.say("open", component="bolt", ref=ref, source=source, ago=600)
+        c = await house.ask()
+        house.say("thrown", component="bolt", ref=ref, source=source, ago=60)  # from before the command
+        assert await house.svc.confirm() == []
+        house.say("thrown", component="bolt", ref=ref, source=source)
+        assert await house.svc.confirm() == [c.id] and house.now(c) == (ConfirmState.CONFIRMED, None), source
 
 
 async def test_a_clock_nobody_told_helm_about_is_said_and_proves_nothing() -> None:

@@ -20,7 +20,7 @@ from .adapters import Adapter, AdapterError, build_adapter
 from .audit import AuditLog
 from .bus import Bus, Outbox
 from .config import Config
-from .confirm import EVERY, LOOK, clock_s, judge, same, seen, when
+from .confirm import EVERY, LOOK, clock_s, judge, same, same_clock, seen, when
 from .db import Database, dumps, iso, loads, now, parse_time
 from .holds import Held, HoldStore, cause, new_hold, on
 from .models import ActorKind, Approval, Command, CommandState, Confirmation, ConfirmState, Expected, Hold, Owner
@@ -520,7 +520,7 @@ class HelmService:
         with self.db.transaction():
             cmd.state, cmd.result = CommandState.SUCCEEDED, result
             if cmd.expected and before is not None and policy and policy.confirm:
-                _, value = before
+                value = before[1]
                 cmd.confirmation = Confirmation(expected=cmd.expected, until=now() + parse_duration(policy.confirm.within),
                                                 since=since, before=when(value) if value else None,
                                                 already=value is not None and same(value["value"], cmd.expected.value),
@@ -542,17 +542,19 @@ class HelmService:
         given = (would or {}).get("expected")
         return Expected.model_validate(given) if given else None
 
-    async def _look(self, cmd: Command) -> tuple[bool, dict[str, Any] | None] | None:
-        """Whether Relay answered, and the last value that shows what a command does. None when there is nothing to look
+    async def _look(self, cmd: Command) -> tuple[bool, dict[str, Any] | None, bool] | None:
+        """Whether Relay answered, the last value that shows what a command does, and whether what it acts on gave that value
+        its time. None when there is nothing to look
         for, or no Relay to ask."""
         if cmd.expected is None:
             return None
         try:
             states = await asyncio.wait_for(self.bus.state(cmd.target), LOOK)
-            return None if states is None else (True, seen(states, cmd.expected))
+            value = seen(states or [], cmd.expected)
+            return None if states is None else (True, value, same_clock(states, value, cmd.acts_on))
         except Exception as e:  # nor may an answer that makes no sense stop the look at other commands
             log.warning("no last value of %s: Relay did not answer (%s)", cmd.target, type(e).__name__)
-            return False, None
+            return False, None, False
 
     async def confirm(self, at: datetime | None = None) -> list[str]:
         """Look once whether each command that just ran took effect. Returns those that are settled, either way. What
@@ -563,16 +565,17 @@ class HelmService:
         out: list[str] = []
         for (cmd, succeeded), look in zip(waiting, looks, strict=True):
             assert cmd.confirmation is not None
-            heard, value = look or (False, None)
+            heard, value, theirs = look or (False, None, False)
             looked = at or now()
             unheard, ahead_s = None if heard else self._unheard.setdefault(cmd.id, looked), cmd.confirmation.ahead_s
-            cmd.confirmation = judge(cmd.confirmation, value, heard, looked, unheard)
+            cmd.confirmation = judge(cmd.confirmation, value, heard, looked, unheard, theirs)
             if heard or cmd.confirmation.state is not ConfirmState.WAITING:
                 self._unheard.pop(cmd.id, None)
             if cmd.confirmation.state is ConfirmState.WAITING:
                 if cmd.confirmation.ahead_s != ahead_s:  # kept, since later that value looks like one from after the command
                     with self.db.transaction():
-                        if self.db.query("SELECT 1 FROM helm_unconfirmed WHERE command_id = ?", (cmd.id,)):
+                        # takes the row's lock, so another Helm that is settling it goes first
+                        if self.db.execute("UPDATE helm_unconfirmed SET succeeded = succeeded WHERE command_id = ?", (cmd.id,)):
                             self._save(cmd)
                 continue
             with self.db.transaction():
