@@ -299,7 +299,8 @@ class HelmService:
         self.audit.append(cmd.id, requested_by, "previewed", {"target": target, "action": action,
                                                               "params": cmd.params, "reasons": reasons})
         return {"allowed": not reasons, "reasons": reasons, "policy": policy.name if policy else None,
-                "approvals_needed": policy.approvals if policy else None, "adapter": cmd.adapter, "would": would,
+                "approvals_needed": policy.approvals if policy else None,
+                "own_approval": bool(policy and target in policy.own_approval), "adapter": cmd.adapter, "would": would,
                 "expected": expected.model_dump(mode="json") if expected else None}
 
     async def request(self, target: str, action: str, params: dict[str, Any] | None = None, *, requested_by: str,
@@ -322,6 +323,7 @@ class HelmService:
                 reasons.append(str(e))
         if policy:
             cmd.policy, cmd.approvals_needed, cmd.approvers = policy.name, policy.approvals, list(policy.approvers)
+            cmd.own_approval = target in policy.own_approval
             cmd.expires = at + parse_duration(policy.expires)
         # The correlation rule: a request caused by a case carries the case's correlation; one that nothing caused
         # starts a chain from its own requested event, so approved, running and done all carry it.
@@ -365,9 +367,10 @@ class HelmService:
 
     def _may_approve(self, cmd: Command, by: str, by_id: str | None, roles: list[str] | None) -> None:
         """Refuse whoever could never approve this command, saying why."""
-        if _same(by, by_id, cmd.requested_by, cmd.requested_by_id):
+        own = _same(by, by_id, cmd.requested_by, cmd.requested_by_id)
+        if own and not cmd.own_approval:
             raise CommandError("the requester can't approve their own command")
-        if any(_same(by, by_id, o.name, o.id) for o in cmd.owners):  # even one who has since handed it on
+        if not own and any(_same(by, by_id, o.name, o.id) for o in cmd.owners):  # even one who has since handed it on
             raise CommandError(f"{by} has had this command handed to them, so someone else has to approve it")
         have = roles if roles is not None else self.roles_of(by)
         if cmd.approvers and not set(have) & set(cmd.approvers):
@@ -375,8 +378,8 @@ class HelmService:
 
     async def approve(self, command_id: str, by: str, note: str = "", roles: list[str] | None = None,
                       by_id: str | None = None) -> Command:
-        """Add one approval, which only a person can give. The requester can't approve their own command, nor can anyone
-        it was reassigned to, and nobody can approve twice."""
+        """Add one approval, which only a person can give. The requester can't approve their own command unless the policy
+        lists its target under ``own_approval``. Nobody it was reassigned to can, and nobody can approve twice."""
         self._person(by, "approve")
         held = await self.held(self.get(command_id))
         with self.db.transaction():
@@ -626,6 +629,9 @@ class HelmService:
                     self._may_approve(cmd, by, by_id, roles)
                 except CommandError as e:
                     raise CommandError(f"only someone who could approve this command can lift its hold: {e}") from e
+                if (_same(by, by_id, cmd.requested_by, cmd.requested_by_id)  # their own approval doesn't overrule someone else
+                        and not _same(by, by_id, hold.by, hold.by_id)):
+                    raise CommandError(f"{hold.by} put your command on hold, so someone else has to lift it")
             elif hold.lifted_at is None:
                 need = sorted({r for p in self.policies.policies for r in p.approvers
                                if hold.site or fnmatchcase(str(hold.target), p.match.target)})

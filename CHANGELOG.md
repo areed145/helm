@@ -34,6 +34,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `own_approval` in a policy lists the targets where the requester's own approval counts, for a person with one of the policy's
+  `approvers` roles (#37). Empty by default. It doesn't lift a hold someone else put on their command. A command and a preview say it as `own_approval`.
 - Whether a command took effect (areed145/relay#56). After its adapter succeeds, Helm watches the target's last value on Relay
   for what the command should have caused, and records `confirmed` or `unconfirmed` in the command's `confirmation`, in the
   audit log and on Relay as `control.command.confirmed` or `.unconfirmed`. It never sends the command again. The Home

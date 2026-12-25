@@ -16,6 +16,7 @@ command through an adapter and records it.
   [Principle and scope](../explanation/scope.md).
 - **Write-back is Helm's.** Relay's bridges translate and never write to equipment.
 - **Refuse by default**, check twice (at request and before running), never retry on its own.
-- **Agents preview and request; people approve.** The requester never approves their own command.
+- **Agents preview and request; people approve.** The requester doesn't approve their own command, except on
+  the targets a policy lists (areed145/helm#37).
 - **Insert-only, hash-chained audit log,** with every step also published on Relay as `control.<site>.command.*`.
 - **Separate repo, contracts not imports.** Helm imports only `relay`. Targets are Lattice ids.

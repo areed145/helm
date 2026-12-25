@@ -104,6 +104,8 @@ nav:
       - Policies: explanation/policies.md
       - Adapters: explanation/adapters.md
       - The audit log: explanation/audit.md
+      - Decisions:
+          - 1. Your own approval, on listed devices: explanation/decisions/0001-own-approval.md
   - Project:
       - project/index.md
       - Plan: project/plan.md

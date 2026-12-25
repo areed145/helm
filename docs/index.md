@@ -48,7 +48,8 @@ policy says so, and that leaves a hash-chained **audit** record. Only **adapters
 
     ---
 
-    Agents may preview and request. Approving takes a person with the right role, and never the requester.
+    Agents may preview and request. Approving takes a person with the right role, and never the requester, except on
+    the devices a policy lists.
 
     [Commands](explanation/commands.md#approvals)
 
