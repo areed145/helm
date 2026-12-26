@@ -62,6 +62,7 @@ class Expected(BaseModel):
                                                                 "temperature: 72, which is no part of the value itself")
     ref: str | None = Field(None, description="The source's own name for the thing, such as light.porch")
     component: str | None = Field(None, description="Which of the target's components shows it")
+    tolerance: float | None = Field(None, description="How far from it a number may be and still count; null: not at all")
 
 
 class Param(BaseModel):

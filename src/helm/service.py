@@ -335,7 +335,7 @@ class HelmService:
         if cmd.adapter:
             try:
                 would = await self.adapters[cmd.adapter].dry_run(cmd)
-                expected = self._expected(policy, would)
+                expected = self._expected(policy, cmd.params, would)
             except AdapterError as e:
                 reasons.append(str(e))
         return {"allowed": not reasons, "reasons": reasons, "policy": policy.name if policy else None,
@@ -395,7 +395,7 @@ class HelmService:
                 would = await self.adapters[cmd.adapter].dry_run(cmd) or {}
                 found = would.get("acts_on")
                 cmd.acts_on = None if found is None else str(found)
-                cmd.expected = self._expected(policy, would)
+                cmd.expected = self._expected(policy, cmd.params, would)
             except AdapterError as e:
                 reasons.append(str(e))
         if policy:
@@ -605,14 +605,17 @@ class HelmService:
 
     # -- whether it took effect ------------------------------------------------------------------------------
     @staticmethod
-    def _expected(policy: Policy | None, would: dict[str, Any] | None) -> Expected | None:
+    def _expected(policy: Policy | None, params: dict[str, Any], would: dict[str, Any] | None) -> Expected | None:
         """What should be seen once a command took effect: the policy's word for it, or else its adapter's."""
         if policy is None or not policy.confirm:
             return None
-        if policy.confirm.component:
-            return Expected(component=policy.confirm.component, value=policy.confirm.value)
+        how = policy.confirm
+        if how.component:
+            if how.param and how.param not in params:  # an offer that nobody gave a value yet
+                return None
+            return Expected(component=how.component, value=params[how.param] if how.param else how.value, tolerance=how.tolerance)
         given = (would or {}).get("expected")
-        return Expected.model_validate(given) if given else None
+        return Expected.model_validate(given).model_copy(update={"tolerance": how.tolerance}) if given else None
 
     async def _look(self, cmd: Command) -> tuple[bool, dict[str, Any] | None, bool] | None:
         """Whether Relay answered, the last value that shows what a command does, and whether what it acts on gave that value

@@ -15,6 +15,10 @@ policy, which can name a better witness: the door's own sensor instead of the lo
       - name: scenes
         match: {action: "scene.*"}
         confirm: false                                         # nothing to look for
+      - name: chokes
+        match: {action: "choke.set"}
+        limits: {percent: {min: 0, max: 100, required: true}}
+        confirm: {component: position, param: percent, tolerance: 1}   # what was asked for, give or take 1
 
 A thermostat's state is its mode, and its temperature is one of the attributes that came with it. An adapter can expect those too.
 """
@@ -22,7 +26,7 @@ A thermostat's state is its mode, and its temperature is one of the attributes t
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from math import isfinite
+from math import isclose, isfinite
 from typing import Any
 
 from .models import Confirmation, ConfirmState, Expected
@@ -33,14 +37,16 @@ SKEW = timedelta(seconds=5)  # how far the clock of a site may be from Helm's be
 PATIENCE = timedelta(minutes=5)  # past the deadline, or the first look without an answer, while Relay doesn't answer
 
 
-def same(a: Any, b: Any) -> bool:
-    """Whether two values say the same. Home Assistant sends every state as text, so ``40`` is ``"40.0"``."""
+def same(a: Any, b: Any, tolerance: float | None = None) -> bool:
+    """Whether two values say the same. Home Assistant sends every state as text, so ``40`` is ``"40.0"``. With a
+    ``tolerance``, numbers that far apart do too."""
     if a == b:
         return True
     if isinstance(a, bool) or isinstance(b, bool):
         return False
     try:
-        return float(a) == float(b)
+        apart = abs(float(a) - float(b))
+        return apart == 0 or (tolerance is not None and (apart <= tolerance or isclose(apart, tolerance)))
     except (TypeError, ValueError):
         return False
 
@@ -61,9 +67,9 @@ def shown(value: dict[str, Any], want: Expected) -> Any:
 
 def right(value: dict[str, Any], want: Expected) -> bool:
     if want.attributes is None:
-        return same(value["value"], want.value)
+        return same(value["value"], want.value, want.tolerance)
     has = shown(value, want)
-    return all(has[name] is not None and same(has[name], v) for name, v in want.attributes.items())
+    return all(has[name] is not None and same(has[name], v, want.tolerance) for name, v in want.attributes.items())
 
 
 def words(says: Any) -> str:
@@ -144,8 +150,9 @@ def judge(c: Confirmation, value: dict[str, Any] | None, heard: bool, at: dateti
     newer = t is not None and (c.before is None or t > c.before)
     after = newer and t is not None and t >= since - SKEW
     missed = after and t is not None and t > until + SKEW  # it changed since; what it was in time isn't known
-    # attributes that were already as asked may only have been said again, so they wait for the deadline as well
-    again = want.attributes is not None and c.already
+    # attributes that were already as asked may only have been said again, and a number that was near enough already may only
+    # waver, so they wait for the deadline as well
+    again = (want.attributes is not None or want.tolerance is not None) and c.already
     if good and after and not again and not missed and out.ahead_s is None and quality != "bad":
         out.state, out.at = ConfirmState.CONFIRMED, at
         return out
@@ -165,7 +172,8 @@ def judge(c: Confirmation, value: dict[str, Any] | None, heard: bool, at: dateti
     elif missed and out.ahead_s is None:
         out.why = f"Helm couldn't look in time, and {name} has changed since"
     elif not good:
-        out.why = f"{name} is {says}, not {words(want.value if want.attributes is None else want.attributes)}"
+        out.why = f"{name} is {says}, not {words(want.value if want.attributes is None else want.attributes)}" + (
+            f", give or take {want.tolerance:g}" if want.tolerance is not None else "")
     elif newer and out.ahead_s is not None:
         out.why = f"{name} is {says}, but its clock is ahead of Helm's by {out.ahead_s} s or more"
     elif newer and not after:
