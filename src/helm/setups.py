@@ -8,6 +8,10 @@ out is gone and sending the same one twice changes nothing.
     routes: [{match: {action: "switch.*"}, adapter: ha}]
     roles: {adam: [owner]}
 
+A site's setup is about that site only: its policies and routes fit targets that Lattice has there, and its roles count for
+those. Roles are kept as ``owner@hewie``, which is ``owner`` at hewie and nothing elsewhere. A target whose site can't be told is
+refused where a site's rule would have decided.
+
 The node's file comes first, then the sites in the order they first came. The first policy that fits decides, so a setup
 can allow what was refused so far, but never loosen a policy that is already here. Adapters stay in the file: they hold
 the addresses and secrets of equipment.
@@ -22,7 +26,7 @@ from pydantic import BaseModel, Field
 from .bus import Bus
 from .config import Config, Route
 from .db import Database, dumps, iso, loads, now
-from .policy import Policies, Policy
+from .policy import Match, Policies, Policy, roles_at
 from .reach import SiteFinder
 from .settings import Model
 
@@ -90,6 +94,13 @@ class Running:
             raise ValueError(f"an interlock can't be built: {e.args[0] if e.args else e}") from e
 
 
+def _here(match: Match, site: str, what: str) -> Match:
+    """The same match, for targets at the site that sent it."""
+    if match.site not in (None, site):
+        raise SetupError(f"{what} in {site}'s setup is for {match.site}: a setup is about its own site only")
+    return match.model_copy(update={"site": site})
+
+
 def merge(file: Config, setups: dict[str, Setup], adapters: list[str]) -> Config:
     """The file's configuration with each site's setup after it, or ``SetupError`` naming what doesn't fit."""
     owners = {p.name: "this node's config file" for p in file.policies}
@@ -100,25 +111,29 @@ def merge(file: Config, setups: dict[str, Setup], adapters: list[str]) -> Config
             if had := owners.get(p.name):
                 raise SetupError(f"policy {p.name!r} of {site}'s setup is already in {had}")
             owners[p.name] = f"{site}'s setup"
-            policies.append(p)
+            policies.append(p.model_copy(update={"match": _here(p.match, site, f"policy {p.name!r}")}))
         for r in s.routes:
             if r.adapter not in adapters:
                 raise SetupError(
                     f"{site}'s setup routes to adapter {r.adapter!r}, which this node doesn't have "
                     f"(have: {', '.join(sorted(adapters)) or 'none'}): add it to the node's config file"
                 )
-            routes.append(r)
+            routes.append(r.model_copy(update={"match": _here(r.match, site, f"the route to {r.adapter!r}")}))
         for person, held in s.roles.items():
-            roles[person] = list(dict.fromkeys([*roles.get(person, []), *held]))
+            roles[person] = list(dict.fromkeys([*roles.get(person, []), *(f"{r}@{site}" for r in held)]))
     return file.model_copy(update={"policies": policies, "routes": routes, "roles": roles})
 
 
-def warnings(cfg: Config, setup: Setup) -> list[str]:
-    """What would load but leave commands stuck: approvals from a role that nobody holds."""
+def warnings(cfg: Config, setup: Setup, site: str, placed: bool) -> list[str]:
+    """What would load but leave commands stuck: a site Helm can't place anything at, and approvals from a role that nobody
+    holds. ``placed`` is whether there is a Lattice to ask."""
+    out = []
+    if not placed and site != cfg.site:
+        out = [f"this node has no lattice to ask what is at {site}, so it refuses every command there"]
     if cfg.sign_in:  # then people's own groups give them roles this node can't list
-        return []
-    held = {r for roles in cfg.roles.values() for r in roles}
-    return [
+        return out
+    held = {r for roles in cfg.roles.values() for r in roles_at(roles, site)}
+    return out + [
         f"nobody holds {' or '.join(map(repr, p.approvers))}, so no one can approve under policy {p.name!r}"
         for p in setup.policies
         if p.approvals and p.approvers and not held & set(p.approvers)

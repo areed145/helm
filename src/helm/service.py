@@ -24,7 +24,7 @@ from .confirm import EVERY, LOOK, clock_s, judge, right, same_clock, seen, when
 from .db import Database, dumps, iso, loads, now, parse_time
 from .holds import Held, HoldStore, cause, new_hold, on
 from .models import ActorKind, Approval, Command, CommandState, Confirmation, ConfirmState, Expected, Hold, Offer, Owner
-from .policy import Policies, Policy, narrow
+from .policy import Policies, Policy, first, narrow, roles_at
 from .reach import LatticeNames, LatticeSites, SiteFinder
 from .settings import TOKEN, parse_duration
 from .setups import Plan, Running, Setup, SetupStore, Stored, merge, warnings
@@ -184,7 +184,8 @@ class HelmService:
             wanted = sound | {site: setup}
             run = self._run_by({s: wanted[s] for s in dict.fromkeys([*(r["site"] for r in rows), site]) if s in wanted})
             changed = loads(dumps(setup.stored())) != next((r["body"] for r in rows if r["site"] == site), None)
-            plan = Plan(site=site, changed=changed, names=setup.names(), warnings=warnings(run.cfg, setup))
+            plan = Plan(site=site, changed=changed, names=setup.names(),
+                        warnings=warnings(run.cfg, setup, site, self.finder is not None))
             if dry_run:
                 return plan
             if changed:
@@ -247,14 +248,42 @@ class HelmService:
 
     # -- the path of a command -------------------------------------------------------------------------------
     def _route(self, cmd: Command) -> str | None:
-        return next((r.adapter for r in self.cfg.routes if r.match.fits(cmd)), None)
+        route, _ = first(self.cfg.routes, cmd)
+        return route.adapter if route else None
+
+    @property
+    def _by_site(self) -> bool:
+        """Whether anything here depends on where a target is: a rule for one site, or a role held at one."""
+        roles = [*self.cfg.roles.values(), *(self.cfg.sign_in.roles.values() if self.cfg.sign_in else ())]
+        return bool(self._named()) or any("@" in r for have in roles for r in have)
+
+    def _named(self) -> set[str]:
+        """The sites that rules here are for."""
+        matches = [p.match for p in self.policies.policies] + [r.match for r in self.cfg.routes]
+        return {m.site for m in matches if m.site}
+
+    async def _where(self, target: str) -> str | None:
+        """The site a target is at, read again each time. None when nothing here depends on it, or when it can't be told."""
+        if not self._by_site:
+            return None
+        if self.finder is not None:
+            return await self._site_of(target, set())
+        try:  # with no Lattice to ask, it is only sure when there is one site
+            heard = {str(s["site"]) for s in await self.bus.sites()}
+        except Exception as e:
+            log.warning("can't tell which site %s is at: Relay did not answer (%s)", target, type(e).__name__)
+            return None
+        return self.cfg.site if heard | await self._sites() == {self.cfg.site} else None
 
     async def _evaluate(self, cmd: Command, at: datetime, held: Held | None = None,
                         limited: bool = True) -> tuple[Policy | None, list[str]]:
         reasons = list((held or await self.held(cmd)).reasons)
+        policy, unsure = first(self.policies.policies, cmd)
+        if unsure or first(self.cfg.routes, cmd)[1]:
+            reasons.append(f"can't tell which site {cmd.target} is at, so nor which site's rules it goes by")
+            return None, reasons
         if cmd.adapter is None:
             reasons.append(f"no adapter handles {cmd.action} on {cmd.target}")
-        policy = self.policies.find(cmd)
         if policy is None:
             reasons.append("no policy allows this command")
             return None, reasons
@@ -277,18 +306,19 @@ class HelmService:
                                   causation=causation)
 
     def _new(self, target: str, action: str, params: dict[str, Any] | None, requested_by: str, reason: str,
-             case_id: str | None, correlation: str | None, requested_by_id: str | None = None) -> Command:
+             case_id: str | None, correlation: str | None, requested_by_id: str | None = None,
+             site: str | None = None) -> Command:
         t = now()
         cmd = Command(id=f"cmd_{new_id()}", target=target, action=action, params=dict(params or {}),
                       requested_by=requested_by, requested_by_id=requested_by_id, reason=reason, case_id=case_id,
-                      correlation=correlation, created=t, updated=t)
+                      correlation=correlation, site=site, created=t, updated=t)
         cmd.adapter = self._route(cmd)
         return cmd
 
     async def preview(self, target: str, action: str, params: dict[str, Any] | None = None, *,
                       requested_by: str = "api") -> dict[str, Any]:
         """A dry run: what policy applies, what would stop it, and what the adapter would send. Nothing changes."""
-        cmd = self._new(target, action, params, requested_by, "", None, None)
+        cmd = self._new(target, action, params, requested_by, "", None, None, site=await self._where(target))
         out = await self._foresee(cmd)
         self.audit.append(cmd.id, requested_by, "previewed", {"target": target, "action": action,
                                                               "params": cmd.params, "reasons": out["reasons"]})
@@ -323,7 +353,8 @@ class HelmService:
         """What ``by`` can ask of one target: the actions its adapter offers that a policy covers, each with what a preview
         says. ``own_approval`` is whether their own yes would count, so it is false for an agent, for someone without the role
         and when nobody is named. A target no adapter knows has none. Nothing changes, and nothing goes in the audit log."""
-        have = set(roles if roles is not None else self.roles_of(by))
+        site = await self._where(target)
+        have = roles_at(roles if roles is not None else self.roles_of(by), site)
         person = bool(by.strip()) and ActorKind.of(by) is ActorKind.PERSON
         out = []
         for name, adapter in self.adapters.items():
@@ -332,7 +363,7 @@ class HelmService:
             except AdapterError:  # not a thing this adapter can act on
                 continue
             for offer in (o if isinstance(o, Offer) else Offer(action=o) for o in found):
-                cmd = self._new(target, offer.action, None, "api", "", None, None)
+                cmd = self._new(target, offer.action, None, "api", "", None, None, site=site)
                 if self._route(cmd) != name or (policy := self.policies.find(cmd)) is None:
                     continue
                 seen = await self._foresee(cmd) if not offer.params and offer.why_not is None else await self._ask(cmd, offer)
@@ -349,7 +380,8 @@ class HelmService:
 
         ``causation`` is the id of the message that directly caused the request (say, the Dispatch event a step
         acted on); a person's own request has none."""
-        cmd = self._new(target, action, params, requested_by, reason, case_id, correlation, requested_by_id)
+        cmd = self._new(target, action, params, requested_by, reason, case_id, correlation, requested_by_id,
+                        await self._where(target))
         at = cmd.created
         policy, reasons = await self._evaluate(cmd, at)
         if cmd.adapter:
@@ -412,8 +444,8 @@ class HelmService:
         if not own and any(_same(by, by_id, o.name, o.id) for o in cmd.owners):  # even one who has since handed it on
             raise CommandError(f"{by} has had this command handed to them, so someone else has to approve it")
         have = roles if roles is not None else self.roles_of(by)
-        if cmd.approvers and not set(have) & set(cmd.approvers):
-            raise CommandError(f"approving needs one of the roles {cmd.approvers}")
+        if cmd.approvers and not roles_at(have, cmd.site) & set(cmd.approvers):
+            raise CommandError(f"approving needs one of the roles {cmd.approvers}" + (f" at {cmd.site}" if cmd.site else ""))
 
     async def approve(self, command_id: str, by: str, note: str = "", roles: list[str] | None = None,
                       by_id: str | None = None) -> Command:
@@ -504,10 +536,17 @@ class HelmService:
         So whoever moves it out of ``pending`` first decides, and it reaches its adapter at most once."""
         before = await self._look(cmd)
         held = await self.held(cmd)
+        site = await self._where(cmd.target)
+        moved = cmd.site is not None and site != cmd.site and self._by_site
+        cmd.site = cmd.site or site  # it had none to go by if no rule was for one site when it was asked for
         policy, reasons = await self._evaluate(cmd, now(), held)
+        if moved:  # what was approved was for equipment there
+            reasons.append(f"{cmd.target} was at {cmd.site} when this was asked for, and " + (
+                f"is at {site} now" if site else "Helm can't tell where it is now") + ", so ask again")
         with self.db.transaction():
             locked = self._lock(cmd.id)
             cmd = self.get(cmd.id)  # with any approval that came in meanwhile
+            cmd.site = cmd.site or site
             if not locked:
                 return cmd
             reasons += self._held_since(cmd, held)
@@ -619,12 +658,13 @@ class HelmService:
         try:
             return await self.finder.site_of(target, sorted(held | await self._sites()))
         except Exception as e:
-            log.warning("can't tell which site %s is at (%s), so a hold on any site stops it", target, type(e).__name__)
+            log.warning("can't tell which site %s is at (%s), so whatever goes by its site refuses", target, type(e).__name__)
             return None
 
     async def _sites(self) -> set[str]:
         """Every site this Helm knows of. Relay not answering leaves its own, those set up here and those its policies name."""
         out = {self.cfg.site, *(r["site"] for r in self.setups.rows())}
+        out |= self._named()
         out |= {str(i["site"]) for p in self.policies.policies for i in p.interlocks if i.get("site")}
         with contextlib.suppress(Exception):
             out |= {str(s["site"]) for s in await self.bus.sites()}
@@ -671,6 +711,7 @@ class HelmService:
         self._person(by, "lift a hold on")
         if not (reason := reason.strip()):
             raise CommandError("say why: lifting a hold needs its reason")
+        site = (seen := self.holds.get(hold_id)).site or (await self._where(seen.target) if seen.target else None)
         with self.db.transaction():
             hold = self.holds.get(hold_id)
             cmd = None
@@ -685,9 +726,10 @@ class HelmService:
                     raise CommandError(f"{hold.by} put your command on hold, so someone else has to lift it")
             elif hold.lifted_at is None:
                 need = sorted({r for p in self.policies.policies for r in p.approvers
-                               if hold.site or fnmatchcase(str(hold.target), p.match.target)})
-                have = roles if roles is not None else self.roles_of(by)
-                if need and not set(have) & set(need):
+                               if (site is None or p.match.site in (None, site))
+                               and (hold.site or fnmatchcase(str(hold.target), p.match.target))})
+                have = roles_at(roles if roles is not None else self.roles_of(by), site)
+                if need and not have & set(need):
                     raise CommandError(f"lifting this hold needs one of the roles {need}")
             hold.lifted_by, hold.lifted_by_id, hold.lifted_at, hold.lift_reason = by, by_id, now(), reason
             if not self.holds.lift(hold):

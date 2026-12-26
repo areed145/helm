@@ -1,7 +1,7 @@
 """Policies: which commands are allowed, how many approvals they need, and the limits and interlocks they must pass.
 
 The first policy whose ``match`` fits a command decides. A command no policy matches is blocked: Helm refuses by
-default. Everything here is configuration.
+default. Everything here is configuration. What a site's setup adds is only about targets at that site.
 
     policies:
       - name: locks
@@ -20,10 +20,11 @@ default. Everything here is configuration.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
 from datetime import datetime, time
 from fnmatch import fnmatchcase
 from math import isfinite
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -39,9 +40,38 @@ class Match(BaseModel):
 
     action: str = "*"
     target: str = "*"
+    site: str | None = Field(None, description="Only targets at this site. What a site's setup adds always has its own")
 
     def fits(self, cmd: Command) -> bool:
-        return fnmatchcase(cmd.action, self.action) and fnmatchcase(cmd.target, self.target)
+        """Whether this is about a command. One whose site isn't known fits too: see ``first``."""
+        return (fnmatchcase(cmd.action, self.action) and fnmatchcase(cmd.target, self.target)
+                and (self.site is None or cmd.site is None or cmd.site == self.site))
+
+    def unsure(self, cmd: Command) -> bool:
+        return self.site is not None and cmd.site is None
+
+
+class Matched(Protocol):
+    @property
+    def match(self) -> Match: ...
+
+
+M = TypeVar("M", bound=Matched)
+
+
+def first(rules: Sequence[M], cmd: Command) -> tuple[M | None, bool]:
+    """The first rule that fits a command, and whether that can't be told because its target's site isn't known. Then no later
+    one may decide instead: it could be looser than the one that should have."""
+    for rule in rules:
+        if rule.match.fits(cmd):
+            return (None, True) if rule.match.unsure(cmd) else (rule, False)
+    return None, False
+
+
+def roles_at(have: Iterable[str], site: str | None) -> set[str]:
+    """The roles someone has at a site: those that count everywhere, and ``owner@hewie`` as ``owner`` at hewie."""
+    held = set(have)
+    return held | {r.removesuffix(f"@{site}") for r in held if site and r.endswith(f"@{site}")}
 
 
 class Limit(BaseModel):
@@ -189,7 +219,7 @@ class Policies:
         self._interlocks = {p.name: [build_interlock(i, bus, finder) for i in p.interlocks] for p in policies}
 
     def find(self, cmd: Command) -> Policy | None:
-        return next((p for p in self.policies if p.match.fits(cmd)), None)
+        return first(self.policies, cmd)[0]
 
     async def checks(self, policy: Policy, cmd: Command, at: datetime, limited: bool = True) -> list[str]:
         """Every reason the command may not run now: its limits, then its interlocks. ``limited`` is false for one that still

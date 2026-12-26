@@ -13,7 +13,7 @@ from helm.app import create_app
 from helm.bus import MemoryBus, own_registry
 from helm.config import Config
 from helm.db import Database
-from helm.service import HelmService
+from helm.service import CommandError, HelmService
 from helm.setups import Setup, SetupError
 
 from .conftest import calls, config
@@ -30,8 +30,19 @@ def bare(**kw: Any) -> Config:
     return Config.model_validate({"site": "lake", "store": "memory", "adapters": {"house": {"type": "log"}}} | kw)
 
 
-def node(cfg: Config | None = None, db: Database | None = None) -> HelmService:
-    return HelmService(cfg or bare(), db or Database("memory"), MemoryBus("helm", "lake"))
+class Places:
+    """A pretend Lattice: where each target is. Anything it wasn't told of is at hewie."""
+
+    def __init__(self, **at: str | None) -> None:
+        self.at = at
+
+    async def site_of(self, target: str, sites: list[str]) -> str | None:
+        site = self.at.get(target, "hewie")
+        return site if site in sites else None
+
+
+def node(cfg: Config | None = None, db: Database | None = None, places: Places | None = None) -> HelmService:
+    return HelmService(cfg or bare(), db or Database("memory"), MemoryBus("helm", "lake"), finder=places or Places())
 
 
 def setup(**kw: Any) -> Setup:
@@ -79,12 +90,112 @@ async def test_a_setup_cant_loosen_what_is_already_there() -> None:
     assert [p.name for p in svc.policies.policies][-2:] == ["fans2", "fans"]  # a site keeps its place when it changes
 
 
+def pumps(name: str, approvals: int) -> Setup:
+    """Two sites that share an action and a role's name, and nothing else."""
+    who = {"north": {"nia": ["control"]}, "south": {"sol": ["control"], "sue": ["control"]}}[name]
+    return Setup.model_validate({"roles": who, "routes": HEWIE["routes"], "policies": [
+        {"name": f"{name}-pumps", "match": {"action": "pump.*"}, "approvals": approvals, "approvers": ["control"]}]})  # fmt: skip
+
+
+def two(**kw: Any) -> tuple[HelmService, Places]:
+    places = Places(ent_N="north", ent_S="south", ent_LOST=None)
+    svc = node(bare(**kw), places=places)
+    svc.set_up("north", pumps("north", 1), "adam")
+    svc.set_up("south", pumps("south", 2), "adam")
+    return svc, places
+
+
+async def test_a_sites_rules_and_roles_are_for_that_site_only() -> None:
+    """The first field's one approval decided for the second, and its people could give it (areed145/relay#342)."""
+    svc, _ = two()
+    c = await svc.request("ent_S", "pump.start", requested_by="bea")
+    assert (c.policy, c.approvals_needed, c.site) == ("south-pumps", 2, "south")
+    with pytest.raises(CommandError, match="one of the roles .'control'. at south"):
+        await svc.approve(c.id, "nia")
+    with pytest.raises(CommandError, match="at south"):
+        await svc.reject(c.id, "nia", "no")
+    await svc.approve(c.id, "sol")
+    assert (await svc.approve(c.id, "sue")).state == "succeeded"
+    n = await svc.request("ent_N", "pump.start", requested_by="bea")
+    assert n.policy == "north-pumps" and (await svc.approve(n.id, "nia")).state == "succeeded"
+
+
+async def test_a_target_whose_site_cant_be_told_is_refused() -> None:
+    svc, _ = two(policies=[{"name": "file", "match": {"action": "fan.*"}}],
+                 routes=[{"adapter": "house", "match": {"action": "fan.*"}}])
+    c = await svc.request("ent_LOST", "pump.start", requested_by="bea")
+    assert c.state == "blocked" and c.reasons == ["can't tell which site ent_LOST is at, so nor which site's rules it goes by"]
+    assert (await svc.request("ent_LOST", "fan.on", requested_by="bea")).state == "succeeded"  # the file's rule comes first
+    alone = HelmService(bare(), Database("memory"), MemoryBus("helm", "lake"))  # and no Lattice to ask
+    assert "no lattice to ask what is at hewie" in alone.set_up("hewie", setup(), "adam").warnings[0]
+    assert (await alone.request("ent_P", "pump.start", requested_by="bea")).state == "blocked"
+
+
+async def test_a_looser_rule_after_a_sites_own_does_not_decide_when_the_site_is_not_known() -> None:
+    rules = [{"name": "strict", "match": {"action": "pump.*", "site": "south"}, "interlocks": [{"type": "lockout"}]},
+             {"name": "loose", "match": {"action": "pump.*"}}]  # fmt: skip
+    svc = node(bare(policies=rules, routes=[{"adapter": "house"}]), places=Places(ent_LOST=None, ent_S="south", ent_N="lake"))
+    said = {t: (await svc.request(t, "pump.start", requested_by="bea")).state.value for t in ("ent_LOST", "ent_S", "ent_N")}
+    assert said == {"ent_LOST": "blocked", "ent_S": "blocked", "ent_N": "succeeded"}
+
+
+async def test_with_one_site_there_is_nothing_to_ask() -> None:
+    bus = MemoryBus("helm", "lake")
+    svc = HelmService(bare(), Database("memory"), bus)
+    assert not svc.set_up("lake", setup(), "adam").warnings
+    c = await svc.request("ent_P", "pump.start", requested_by="bea")
+    assert c.site == "lake" and (await svc.approve(c.id, "adam")).state == "succeeded"
+    bus.site_status = [{"site": "lake"}, {"site": "mesa"}]  # Relay hears another site: it may be there
+    assert (await svc.request("ent_P", "pump.start", requested_by="bea")).state == "blocked"
+
+
+async def test_what_moved_while_it_waited_is_asked_for_again() -> None:
+    svc, places = two()
+    c = await svc.request("ent_N", "pump.start", requested_by="bea")
+    places.at["ent_N"] = "south"
+    c = await svc.approve(c.id, "nia")
+    assert c.state == "blocked" and "ent_N was at north when this was asked for, and is at south now, so ask again" in c.reasons
+    assert calls(svc) == []
+
+
+async def test_a_hold_is_lifted_by_the_people_of_its_site() -> None:
+    svc, places = two()
+    for h in (await svc.hold("bea", target="ent_S"), await svc.hold("bea", site="south")):
+        with pytest.raises(CommandError, match="control"):
+            await svc.lift(h.id, "nia", "fine")
+        assert (await svc.lift(h.id, "sol", "fine")).lifted_by == "sol"
+    places.at["ent_S"] = None
+    lost = await svc.hold("bea", target="ent_S")
+    with pytest.raises(CommandError, match="control"):
+        await svc.lift(lost.id, "sol", "fine")
+
+
+async def test_what_a_person_is_offered_goes_by_the_things_site() -> None:
+    own = {"name": "lamps", "match": {"action": "light.*"}, "approvals": 1, "approvers": ["control"], "own_approval": ["ent_S"]}
+    ha = {"type": "homeassistant", "url": "http://ha", "token": "t", "entities": {"ent_S": "light.s"}}
+    svc = node(bare(adapters={"house": ha}), places=Places(ent_S="south"))
+    part = {"policies": [own], "routes": [{"adapter": "house"}], "roles": {"sol": ["control"]}}
+    svc.set_up("south", Setup.model_validate(part), "adam")
+    svc.set_up("north", Setup.model_validate({"roles": {"nia": ["control"]}}), "adam")
+    assert [(await svc.actions("ent_S", by))[0]["own_approval"] for by in ("sol", "nia")] == [True, False]
+
+
+async def test_a_role_from_a_sign_in_can_be_for_one_site() -> None:
+    svc, _ = two(sign_in={"issuer": "https://id", "audience": ["helm"], "roles": {"n-control": ["control@north"]}})
+    c = await svc.request("ent_S", "pump.start", requested_by="bea")
+    with pytest.raises(CommandError, match="at south"):
+        await svc.approve(c.id, "kim", roles=["control@north"])
+    n = await svc.request("ent_N", "pump.start", requested_by="bea")
+    assert (await svc.approve(n.id, "kim", roles=["control@north"])).state == "succeeded"
+
+
 def test_what_doesnt_fit_is_refused_and_changes_nothing() -> None:
-    svc = node(config())
+    svc = HelmService(config(), Database("memory"), MemoryBus("helm", "lake"))
     for part, says in [
         ({"policies": [{"name": "locks"}]}, "config file"),
         ({"policies": [{"name": "x"}, {"name": "x"}]}, "hewie's setup"),
         ({"routes": [{"adapter": "scada"}]}, "scada"),
+        ({"policies": [{"name": "x", "match": {"site": "mesa"}}]}, "its own site only"),
     ]:
         with pytest.raises(SetupError, match=says):
             svc.set_up("hewie", setup(**part), "adam")

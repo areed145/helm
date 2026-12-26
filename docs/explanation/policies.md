@@ -51,6 +51,13 @@ Any person can put a command, an entity or a site [on hold](commands.md#holds), 
 takes someone who may approve. Your own approval doesn't reach that far: when someone else puts your command on hold, you
 can't lift that hold, and someone else who may approve has to.
 
+## One site
+
+`match: {site: hewie}` fits targets that Lattice has at hewie. What a [site's setup](../how-to/set-up-a-site.md) adds always has its own
+site there, so one site's rule never decides for another. If Helm can't tell where a target is, the first rule that would fit it at some
+site stops the command: a later one could be looser. A role can be for one site too, as `owner@hewie`
+([decision 3](decisions/0003-a-sites-rules-are-its-own.md)).
+
 ## Limits
 
 `limits` names the params a command may have. **A command with any other param is refused**, and a policy without `limits` allows
