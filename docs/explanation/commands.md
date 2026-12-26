@@ -37,6 +37,10 @@ count, nor does an old state that is only read again. A value that was there bef
 be about to change. If it was as asked all along, nothing newer comes in time and Relay calls it good, the command is
 confirmed with `it was already so`.
 
+A thermostat's last value is its mode, such as `cool`, and its temperature is one of the attributes said with it. Then `expected` has
+`attributes`, and proof is a report from after the command that has them as asked. If they were so already, Helm waits for the deadline
+before it says `it was already so`, since the same setting may only have been said again.
+
 A Helm that restarts picks up what it was watching. If it comes back after the deadline and the value has changed since, it says it couldn't
 look in time. While Relay doesn't answer, it goes on looking for 5 minutes past the deadline, or past its first look if that came later.
 

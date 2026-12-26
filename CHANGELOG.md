@@ -5,6 +5,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- A thermostat can be asked for a temperature (#51). `GET /actions` and `actions_for` say which values an action needs in `params`, each
+  with its lowest and highest by the equipment and the policy both, its step, its unit and what it is now. The Home Assistant adapter
+  reads those from the thermostat. `climate.set_temperature` is confirmed when the thermostat shows the temperature in its attributes.
+
 ### Changed
 
 - A command may only have the params its policy names under `limits`; any other is refused with the reason (#27). Before, a param nobody

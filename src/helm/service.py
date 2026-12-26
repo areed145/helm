@@ -20,11 +20,11 @@ from .adapters import Adapter, AdapterError, build_adapter
 from .audit import AuditLog
 from .bus import Bus, Outbox
 from .config import Config
-from .confirm import EVERY, LOOK, clock_s, judge, same, same_clock, seen, when
+from .confirm import EVERY, LOOK, clock_s, judge, right, same_clock, seen, when
 from .db import Database, dumps, iso, loads, now, parse_time
 from .holds import Held, HoldStore, cause, new_hold, on
-from .models import ActorKind, Approval, Command, CommandState, Confirmation, ConfirmState, Expected, Hold, Owner
-from .policy import Policies, Policy
+from .models import ActorKind, Approval, Command, CommandState, Confirmation, ConfirmState, Expected, Hold, Offer, Owner
+from .policy import Policies, Policy, narrow
 from .reach import LatticeNames, LatticeSites, SiteFinder
 from .settings import TOKEN, parse_duration
 from .setups import Plan, Running, Setup, SetupStore, Stored, merge, warnings
@@ -249,7 +249,8 @@ class HelmService:
     def _route(self, cmd: Command) -> str | None:
         return next((r.adapter for r in self.cfg.routes if r.match.fits(cmd)), None)
 
-    async def _evaluate(self, cmd: Command, at: datetime, held: Held | None = None) -> tuple[Policy | None, list[str]]:
+    async def _evaluate(self, cmd: Command, at: datetime, held: Held | None = None,
+                        limited: bool = True) -> tuple[Policy | None, list[str]]:
         reasons = list((held or await self.held(cmd)).reasons)
         if cmd.adapter is None:
             reasons.append(f"no adapter handles {cmd.action} on {cmd.target}")
@@ -257,7 +258,7 @@ class HelmService:
         if policy is None:
             reasons.append("no policy allows this command")
             return None, reasons
-        reasons += await self.policies.checks(policy, cmd, at)
+        reasons += await self.policies.checks(policy, cmd, at, limited)
         if policy.max_per_hour is not None:
             since = iso(at - timedelta(hours=1))
             row = self.db.one("SELECT COUNT(*) AS n FROM helm_commands WHERE target = ? AND action = ? "
@@ -308,6 +309,16 @@ class HelmService:
                 "own_approval": bool(policy and cmd.target in policy.own_approval), "adapter": cmd.adapter, "would": would,
                 "expected": expected.model_dump(mode="json") if expected else None}
 
+    async def _ask(self, cmd: Command, offer: Offer) -> dict[str, Any]:
+        """What a preview would say of an action that still needs its values, and what those may be."""
+        policy, reasons = await self._evaluate(cmd, now(), limited=False)
+        params, why = narrow(policy, offer.params) if policy else (offer.params, [])
+        reasons += why if offer.why_not is None else [offer.why_not]
+        return {"allowed": not reasons, "reasons": reasons, "policy": policy.name if policy else None,
+                "approvals_needed": policy.approvals if policy else None,
+                "own_approval": bool(policy and cmd.target in policy.own_approval), "expected": None,
+                "params": [p.model_dump(mode="json") for p in params]}
+
     async def actions(self, target: str, by: str = "", roles: list[str] | None = None) -> list[dict[str, Any]]:
         """What ``by`` can ask of one target: the actions its adapter offers that a policy covers, each with what a preview
         says. ``own_approval`` is whether their own yes would count, so it is false for an agent, for someone without the role
@@ -317,17 +328,18 @@ class HelmService:
         out = []
         for name, adapter in self.adapters.items():
             try:
-                offered = await adapter.offers(target) if hasattr(adapter, "offers") else []
+                found = await adapter.offers(target) if hasattr(adapter, "offers") else []
             except AdapterError:  # not a thing this adapter can act on
                 continue
-            for action in offered:
-                cmd = self._new(target, action, None, "api", "", None, None)
+            for offer in (o if isinstance(o, Offer) else Offer(action=o) for o in found):
+                cmd = self._new(target, offer.action, None, "api", "", None, None)
                 if self._route(cmd) != name or (policy := self.policies.find(cmd)) is None:
                     continue
-                seen = await self._foresee(cmd)
+                seen = await self._foresee(cmd) if not offer.params and offer.why_not is None else await self._ask(cmd, offer)
                 seen["own_approval"] = seen["own_approval"] and person and bool(have & set(policy.approvers))
                 # what would be sent, and through what, is the preview's to say: it names addresses inside the house
-                out.append({"action": action} | {k: v for k, v in seen.items() if k not in ("would", "adapter")})
+                said = {k: v for k, v in seen.items() if k not in ("would", "adapter")}
+                out.append({"action": offer.action, "params": []} | said)
         return out
 
     async def request(self, target: str, action: str, params: dict[str, Any] | None = None, *, requested_by: str,
@@ -522,8 +534,8 @@ class HelmService:
             if cmd.expected and before is not None and policy and policy.confirm:
                 value = before[1]
                 cmd.confirmation = Confirmation(expected=cmd.expected, until=now() + parse_duration(policy.confirm.within),
-                                                since=since, before=when(value) if value else None,
-                                                already=value is not None and same(value["value"], cmd.expected.value),
+                                                since=since, before=when(value, cmd.expected) if value else None,
+                                                already=value is not None and right(value, cmd.expected),
                                                 clock_s=clock_s(result))
             self._save(cmd)
             succeeded = self._event(cmd, "succeeded", "helm", causation=started, result=result)

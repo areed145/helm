@@ -14,18 +14,20 @@ as OPC UA writes through a DMZ broker, are planned plug-ins.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
 from datetime import UTC, timedelta
 from email.utils import parsedate_to_datetime
+from math import isfinite
 from typing import Any, Protocol
 
 import httpx
 
 from .confirm import SKEW
 from .db import now
-from .models import Command
+from .models import Command, Offer, Param
 from .plugins import load
 
 log = logging.getLogger("helm.adapters")
@@ -45,13 +47,15 @@ class Adapter(Protocol):
     async def dry_run(self, cmd: Command) -> dict[str, Any]:
         """What ``execute`` would do, without doing it. Raise ``AdapterError`` if it could not. With ``acts_on``, Helm
         keeps what the target was found to be on the command, for ``execute`` to compare and for who approves it. With
-        ``expected``, a ``value`` and the ``ref`` or ``component`` that shows it, Helm watches Relay for it afterwards."""
+        ``expected``, a ``value`` or ``attributes`` and the ``ref`` or ``component`` that shows it, Helm watches Relay for it
+        afterwards."""
         ...
 
     async def execute(self, cmd: Command) -> dict[str, Any]: ...
 
-    # An adapter may also have ``async def offers(self, target: str) -> list[str]``: the actions that make sense for a
-    # target and need no params, such as ``light.turn_on``. Helm then lists them for a person to ask for.
+    # An adapter may also have ``async def offers(self, target: str) -> list[str | Offer]``: the actions that make sense for
+    # a target now. One that needs no params is its name, such as ``light.turn_on``, and an ``Offer`` says which values the
+    # others need. Helm then lists them for a person to ask for.
 
 
 def _env(v: str) -> str:
@@ -95,6 +99,28 @@ _AFTER = {
     "cover.open_cover": "open", "cover.close_cover": "closed",
     "valve.open_valve": "open", "valve.close_valve": "closed",
 }  # fmt: skip
+
+
+SET_TEMPERATURE = "climate.set_temperature"
+_TARGET = ("temperature", "target_temp_low", "target_temp_high")  # a thermostat's attributes, and what sets each
+
+
+def _number(v: Any) -> float | None:
+    return v if isinstance(v, int | float) and not isinstance(v, bool) and isfinite(v) else None
+
+
+def _thermostat(state: Any, unit: str | None) -> Offer:
+    """What a thermostat can be asked for as it is now: one temperature, or a low and a high when it both heats and cools."""
+    says = state if isinstance(state, dict) else {}
+    mode, has = str(says.get("state")), says.get("attributes") or {}
+    now = {name: _number(has.get(name)) for name in _TARGET}
+    pair = [name for name in _TARGET[1:] if now[name] is not None]
+    names = pair if len(pair) == 2 and (mode == "heat_cool" or now["temperature"] is None) else [_TARGET[0]]
+    if any(now[name] is None for name in names):
+        return Offer(action=SET_TEMPERATURE, why_not=f"it is {mode}, so it has no temperature to set")
+    return Offer(action=SET_TEMPERATURE, params=[
+        Param(name=name, now=now[name], min=_number(has.get("min_temp")), max=_number(has.get("max_temp")),
+              step=_number(has.get("target_temp_step")), unit=unit) for name in names])
 
 
 def _clock(r: httpx.Response) -> dict[str, float]:
@@ -153,10 +179,29 @@ class HomeAssistantAdapter:
             raise AdapterError(f"{entity} is {known[0]} in adapter {self.name!r}, so ask for that")
         return entity
 
-    async def offers(self, target: str) -> list[str]:
-        """The services that switch this kind of entity. Only those Helm can see the effect of."""
-        domain = (await self._entity(target)).partition(".")[0]
+    async def offers(self, target: str) -> list[str | Offer]:
+        """The services that switch or set this kind of entity. Only those Helm can see the effect of."""
+        entity = await self._entity(target)
+        domain = entity.partition(".")[0]
+        if domain == "climate":
+            return [await self._climate(entity)]
         return [a for a in _AFTER if a.startswith(domain + ".")]
+
+    def _http(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(base_url=self.url, timeout=self.timeout, transport=self.transport,
+                                 headers={"Authorization": f"Bearer {self.token}"})
+
+    async def _climate(self, entity: str) -> Offer:
+        """Reads the thermostat, since what it takes depends on its mode, and the unit its house uses."""
+        try:
+            async with self._http() as http:
+                state, house = await asyncio.gather(http.get(f"/api/states/{entity}"), http.get("/api/config"))
+            state.raise_for_status()
+            house.raise_for_status()
+            return _thermostat(state.json(), house.json()["unit_system"]["temperature"])
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as e:
+            log.warning("can't read %s: %s", entity, type(e).__name__)
+            return Offer(action=SET_TEMPERATURE, why_not="Home Assistant did not say what it is set to, so ask again later")
 
     async def _request(self, cmd: Command) -> tuple[str, dict[str, Any]]:
         domain, _, service = cmd.action.partition(".")
@@ -172,6 +217,11 @@ class HomeAssistantAdapter:
     async def dry_run(self, cmd: Command) -> dict[str, Any]:
         path, body = await self._request(cmd)
         out = {"would": f"POST {self.url}{path}", "body": body, "acts_on": body["entity_id"]}
+        if cmd.action == SET_TEMPERATURE:
+            wanted = {k: v for k, v in cmd.params.items() if k in _TARGET}
+            if not wanted:
+                raise AdapterError(f"{cmd.action} needs a temperature")
+            return out | {"expected": {"ref": body["entity_id"], "attributes": wanted}}
         after = _AFTER.get(cmd.action)
         if after == "on" and any(k.startswith("brightness") and v in (0, "0") for k, v in cmd.params.items()):
             after = "off"  # Home Assistant turns a light off when told to turn it on at no brightness
@@ -181,8 +231,7 @@ class HomeAssistantAdapter:
         if cmd.acts_on is None and cmd.target not in self.entities:  # asked for before this adapter looked entities up
             raise AdapterError(f"what {cmd.target} was when this was asked for isn't known, so ask again")
         path, body = await self._request(cmd)
-        async with httpx.AsyncClient(base_url=self.url, timeout=self.timeout, transport=self.transport,
-                                     headers={"Authorization": f"Bearer {self.token}"}) as http:
+        async with self._http() as http:
             r = await http.post(path, json=body)
         if r.status_code >= 400:
             raise AdapterError(f"Home Assistant answered {r.status_code}: {r.text[:300]}")
