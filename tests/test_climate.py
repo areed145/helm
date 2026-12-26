@@ -143,11 +143,13 @@ async def test_what_it_was_set_to_already_waits_for_the_deadline() -> None:
     ({}, "it takes temperature as it is now, not nothing"),
     ({"target_temp_low": 65, "target_temp_high": 75},
      "it takes temperature as it is now, not target_temp_low and target_temp_high"),
+    ({"temperature": 96}, "temperature=96 is not something it can be set to: it takes 44.6 to 95.0"),
+    ({"temperature": 10**400}, "temperature is not a number it can be set to"),
     ({"temperature": 72.3}, "temperature=72.3 is not in steps of 0.5"),
     ({"temperature": 72, "hvac_mode": "heat"}, "climate.set_temperature sets no mode: ask for climate.set_hvac_mode"),
 ])
 async def test_what_it_cannot_take_as_it_is_now_is_refused(params: dict[str, Any], why: str) -> None:
-    hall = Hall(temperature=79, limits=ALL | {"hvac_mode": {}})
+    hall = Hall(temperature=79, limits={"temperature": {}, "target_temp_low": {}, "target_temp_high": {}, "hvac_mode": {}})
     c = await hall.ask(**params)
     assert c.state is CommandState.BLOCKED and c.reasons == [why] and hall.sent == []
 

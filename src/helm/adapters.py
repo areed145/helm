@@ -20,7 +20,7 @@ import os
 import re
 from datetime import UTC, timedelta
 from email.utils import parsedate_to_datetime
-from math import isfinite
+from math import isfinite, remainder
 from typing import Any, Protocol
 
 import httpx
@@ -107,7 +107,10 @@ _TARGET = ("temperature", "target_temp_low", "target_temp_high")  # a thermostat
 
 
 def _number(v: Any) -> float | None:
-    return v if isinstance(v, int | float) and not isinstance(v, bool) and isfinite(v) else None
+    try:
+        return v if isinstance(v, int | float) and not isinstance(v, bool) and isfinite(v) else None
+    except OverflowError:  # an int too big for a float
+        return None
 
 
 def _thermostat(state: Any, unit: str | None) -> Offer:
@@ -135,10 +138,12 @@ def _misfit(offer: Offer, params: dict[str, Any]) -> str | None:
     if asked.keys() != takes.keys():
         return f"it takes {' and '.join(takes)} as it is now, not {' and '.join(asked) or 'nothing'}"
     for name, v in asked.items():
-        step = takes[name].step
+        low, high, step = takes[name].min, takes[name].max, takes[name].step
         if _number(v) is None:
-            return f"{name}={v!r} is not a number"
-        if step and abs(v / step - round(v / step)) > 1e-6:
+            return f"{name} is not a number it can be set to"
+        if (low is not None and v < low) or (high is not None and v > high):
+            return f"{name}={v} is not something it can be set to: it takes {low} to {high}"
+        if step and abs(remainder(v, step)) > 1e-6:
             return f"{name}={v} is not in steps of {step:g}"
     if len(asked) == 2 and asked["target_temp_low"] >= asked["target_temp_high"]:
         return "target_temp_low must be below target_temp_high"
@@ -206,17 +211,17 @@ class HomeAssistantAdapter:
         entity = await self._entity(target)
         domain = entity.partition(".")[0]
         if domain == "climate":
-            return [await self._climate(entity)]
+            return [await self._climate(entity, min(self.timeout, READ))]
         return [a for a in _AFTER if a.startswith(domain + ".")]
 
     def _http(self, timeout: float | None = None) -> httpx.AsyncClient:
         return httpx.AsyncClient(base_url=self.url, timeout=timeout or self.timeout, transport=self.transport,
                                  headers={"Authorization": f"Bearer {self.token}"})
 
-    async def _climate(self, entity: str) -> Offer:
+    async def _climate(self, entity: str, timeout: float | None = None) -> Offer:
         """Reads the thermostat, since what it takes depends on its mode, and the unit its house uses."""
         try:
-            async with self._http(min(self.timeout, READ)) as http:
+            async with self._http(timeout) as http:
                 state, house = await asyncio.gather(http.get(f"/api/states/{entity}"), http.get("/api/config"))
             state.raise_for_status()
             house.raise_for_status()
