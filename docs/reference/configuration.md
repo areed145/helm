@@ -18,7 +18,7 @@ http:
     - {name: "agent:seer", token: "${SEER_HELM_TOKEN}"}
     - {name: "service:conn", token: "${CONN_HELM_TOKEN}", may: []}   # reads only
 
-roles: {adam: [owners], bea: [owners]}  # for people who don't come through sign_in
+roles: {adam: [owners], bea: [owners]}  # for people who don't come through sign_in; owners@hewie is owners at hewie only
 sign_in:                                 # optional: people sign in, see below
   issuer: https://id.example.net
   audience: ["<client id of Conn>"]
@@ -32,7 +32,8 @@ routes:                                  # first match picks the adapter
 policies:                                # first match decides; see Policies
   - {name: lights, match: {action: "light.*"}}
 lattice:                                 # asked which site a target is at, by the site_reachable interlock, and by a
-                                         # homeassistant adapter with a site, which entity a target is
+                                         # homeassistant adapter with a site, which entity a target is.
+                                         # Rules and roles for one site need it too, so a node with a site's setup does
   url: "http://lattice:8095"
   namespace: home
   scheme: ha_site                        # the identifier that names a site entity with Relay's site name (default: site)

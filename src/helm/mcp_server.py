@@ -11,6 +11,9 @@ and is recorded under the name that token belongs to.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+from collections.abc import AsyncIterator
 from typing import Any
 
 from .models import ActorKind, CommandState
@@ -56,7 +59,20 @@ def build_server(svc: HelmService) -> Any:
             raise PermissionError(f"this token is {token.client_id}'s, so it can't act as {given}")
         return token.client_id
 
-    mcp = FastMCP(name="helm", instructions=INSTRUCTIONS, auth=Callers() if http.callers else None)
+    @contextlib.asynccontextmanager
+    async def connected(_: Any) -> AsyncIterator[None]:
+        """Relay says which sites are heard and what things are now. ``helm serve`` sends the events."""
+        link = asyncio.create_task(svc.bus.start())
+        try:
+            yield
+        finally:
+            link.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await link
+            with contextlib.suppress(Exception):
+                await svc.bus.close()
+
+    mcp = FastMCP(name="helm", instructions=INSTRUCTIONS, lifespan=connected, auth=Callers() if http.callers else None)
 
     @mcp.tool
     def policies() -> list[dict[str, Any]]:
