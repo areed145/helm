@@ -37,3 +37,4 @@ policies:
     max_per_hour: 6
   - name: lights
     match: {action: "light.*"}
+    limits: {brightness_pct: {min: 1, max: 100}}

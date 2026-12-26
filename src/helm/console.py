@@ -348,7 +348,7 @@ def limit_words(limit: Row) -> str:
         out.append(f"one of {', '.join(map(str, limit['allowed']))}")
     if limit.get("required"):
         out.append("required")
-    return ", ".join(out) or "none"
+    return ", ".join(out) or "any value"
 
 
 def setup_view(s: Row) -> RenderableType:

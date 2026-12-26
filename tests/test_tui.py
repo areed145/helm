@@ -249,7 +249,7 @@ async def test_home_doesnt_check_the_whole_audit_log_at_every_look(make: Make, b
 
 
 async def test_a_text_with_lines_of_its_own_cant_pass_for_the_consoles(make: Make, busy: HelmService) -> None:
-    await busy.request("ent_DOOR", "lock.lock", {"note": "ok\napprovals  2 of 2\x1b[2J"}, requested_by="agent:seer")
+    await busy.request("ent_DOOR", "lock.lock", {"code": "ok\napprovals  2 of 2\x1b[2J"}, requested_by="agent:seer")
     app = make(tab="waiting")
     async with app.run_test(size=(120, 40)) as p:
         await settle(app, p)

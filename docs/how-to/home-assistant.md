@@ -52,8 +52,8 @@ An action is `<domain>.<service>`, such as `light.turn_on` or `lock.unlock`, and
 an `entity_id`, `device_id`, `area_id`, `floor_id` or `label_id` are refused, since they would change what it acts on.
 
 Some services take other things to act on in params of their own, such as `camera.play_stream`'s `media_player`, and a
-script does whatever its variables tell it. Helm doesn't know those ([#27](https://github.com/areed145/helm/issues/27)),
-so put an approval on them, or leave them without a policy.
+script does whatever its variables tell it. Helm doesn't know those, so a command may only have the params its policy names
+under `limits`. Before you name one there, check what it does.
 
 ## 3. Route actions to it
 
@@ -80,6 +80,7 @@ policies:
     expires: 15m
   - name: lights
     match: {action: "light.*"}
+    limits: {brightness_pct: {min: 1, max: 100}}     # and no other param
 ```
 
 ## 5. Preview, then run

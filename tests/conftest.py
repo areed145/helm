@@ -12,11 +12,11 @@ from helm.db import Database
 from helm.service import HelmService
 
 POLICIES: list[dict[str, Any]] = [
-    {"name": "locks", "match": {"action": "lock.*"}, "approvals": 2, "approvers": ["owners"]},
+    {"name": "locks", "match": {"action": "lock.*"}, "approvals": 2, "approvers": ["owners"], "limits": {"code": {}}},
     {"name": "thermostat", "match": {"action": "climate.*"}, "limits": {"temperature": {"min": 15, "max": 26}},
      "max_per_hour": 2},
     {"name": "lockout", "match": {"action": "valve.*"}, "interlocks": [{"type": "lockout", "reason": "plant in maintenance"}]},
-    {"name": "lights", "match": {"action": "light.*"}},
+    {"name": "lights", "match": {"action": "light.*"}, "limits": {"brightness_pct": {}}},
 ]
 
 

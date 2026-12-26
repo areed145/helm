@@ -41,6 +41,7 @@ quiet = "mypkg.interlocks:Quiet"
 policies:
   - name: speakers
     match: {action: "media_player.*"}
+    limits: {loud: {}}
     interlocks: [{type: quiet, after: 21}]
 ```
 

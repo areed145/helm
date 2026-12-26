@@ -17,6 +17,7 @@ policies:
     max_per_hour: 6
   - name: lights
     match: {action: "light.*"}
+    limits: {brightness_pct: {}}
 ```
 
 Policies that a site [adds over the API](../how-to/set-up-a-site.md) come after the file's, in the order the sites first came.
@@ -52,7 +53,13 @@ can't lift that hold, and someone else who may approve has to.
 
 ## Limits
 
-Per parameter: `min`, `max`, `allowed` (a list of values) and `required`. A non-number against `min` or `max` fails.
+`limits` names the params a command may have. **A command with any other param is refused**, and a policy without `limits` allows
+none. Per param: `min`, `max`, `allowed` (a list of values) and `required`. `{}` allows any value. A non-number against `min` or `max`
+fails.
+
+A param nobody named is refused because Helm can't tell what it does. `target_temp_high` would get around a limit on
+`temperature`, and some services take more things to act on in a param of their own
+([decision 2](decisions/0002-only-listed-params.md)).
 
 ## Interlocks
 
