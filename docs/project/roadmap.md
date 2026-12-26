@@ -12,29 +12,30 @@ labeled `helm`. The [Ops OS roadmap](https://areed145.github.io/relay/ops-os/roa
 | Policies: first match, refuse by default, limits, `window`, `lockout` and `site_reachable` interlocks, rate limits | Built, tested |
 | Dry runs (preview) | Built, tested |
 | [Confirming](../explanation/commands.md#did-it-take-effect) that a command took effect | Built, tested against a pretend house |
-| Adapters: `log`, `homeassistant` | Built; Home Assistant tested against a fake server |
+| Adapters: `log`, `homeassistant` | Built; Home Assistant tested against a pretend house |
+| Who is asking: tokens for agents and services, and people's sign-in | Built, tested; sign-in is off by default |
 | Hash-chained audit log and `verify` | Built, tested |
 | Outbox to Relay as `control.<site>.command.*` | Built, tested over a real NATS |
 | HTTP API, MCP server (no approve tool), CLI | Built, tested |
-| [Terminal console](../reference/console.md), in a shell and in the browser | Built; it only shows things until Helm is known to work |
-| Running at the houses | Not started |
+| [Terminal console](../reference/console.md), in a shell and in the browser | Built; it only shows things |
+| Running at the houses | Installed at the lake house, read only: an earlier version with no adapters, routes or policies |
 
 ## Next steps
 
 1. **Home first** ([relay#19](https://github.com/areed145/relay/issues/19)): the `homeassistant` adapter at the lake
-   house with a few lights, then a lock behind an approval.
+   house with the kitchen lights, then a lock behind an approval. Built, and waiting for a yes to install it.
 2. **Entity mapping from Lattice** ([relay#20](https://github.com/areed145/relay/issues/20)): look up the Home
    Assistant entity for a Lattice id instead of a fixed map. Built.
 3. **A state interlock** ([relay#21](https://github.com/areed145/relay/issues/21)) that reads current equipment state
    from Relay (the door is open, the pump is running).
 4. **Requests over Relay** ([relay#22](https://github.com/areed145/relay/issues/22)): serve
    `control.command.request` with Relay's request/reply, so a Dispatch step can ask without HTTP.
-5. **Approvals in Conn and from Dispatch** ([relay#23](https://github.com/areed145/relay/issues/23)): an approval as
-   a Dispatch task for the right role, and buttons in Conn.
+5. **Approvals from Dispatch** ([relay#23](https://github.com/areed145/relay/issues/23)): an approval as a Dispatch task for
+   the right role. The buttons in Conn are built.
 6. **The correlation rule** ([relay#12](https://github.com/areed145/relay/issues/12), phase 2): copy `correlation`
    from the case to the command, or start a chain from the requested event. Built.
 7. **Sign-in** ([relay#35](https://github.com/areed145/relay/issues/35), shared foundations): roles from Pocket ID at
-   home and Microsoft at work instead of `roles:` in config.
+   home and Microsoft at work instead of `roles:` in config. Built in Helm; it isn't on anywhere yet.
 8. **The safety line** ([relay#24](https://github.com/areed145/relay/issues/24)), then **work adapters**
    ([relay#25](https://github.com/areed145/relay/issues/25)): OPC UA write through a DMZ broker, with the plant's own
    approval on top.
