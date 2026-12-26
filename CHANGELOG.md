@@ -7,6 +7,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The project pages say what is built and what is installed at the lake house (areed145/relay#290).
 - The terminal console's Home starts with what needs a look, without the banner, and a click or tap on a line opens the tab that has its
   rows. Commands not seen to take effect come before the holds (#44).
 - The terminal console has 4 tabs instead of 6: Home, Commands, Policies and Audit log. Commands lists what waits for approval first,
