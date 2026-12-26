@@ -7,6 +7,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A command may only have the params its policy names under `limits`; any other is refused with the reason (#27). Before, a param nobody
+  named went to the equipment unseen: `target_temp_high` got around a limit on `temperature`. **Before upgrading,** name every param your
+  commands send, such as `limits: {brightness_pct: {}}`, which allows any value.
 - The project pages say what is built and what is installed at the lake house (areed145/relay#290).
 - The terminal console's Home starts with what needs a look, without the banner, and a click or tap on a line opens the tab that has its
   rows. Commands not seen to take effect come before the holds (#44).
@@ -19,6 +22,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `NaN` no longer passes a `min` and a `max` (#27).
 - Four ways to a wrong or missing word on whether a command took effect (#39). A Helm that was down for long gives Relay its 5 minutes
   to answer. An old state that is only said again is no proof, with a Relay that says when a value `changed` (areed145/relay#320).
   A site's clock that differs is reckoned with, from the time in Home Assistant's answer, and named in `why` when nobody could tell

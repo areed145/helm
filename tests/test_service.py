@@ -9,6 +9,7 @@ import pytest
 from helm.bus import MemoryBus
 from helm.db import Database, now
 from helm.models import CommandState
+from helm.policy import Limit, Policy, check_limits
 from helm.service import CommandError, HelmService
 
 from .conftest import calls, config
@@ -166,6 +167,29 @@ async def test_blocked_by_limits_interlocks_rate_and_default_deny(svc: HelmServi
     third = await svc.request("ent_T", "climate.set_temperature", {"temperature": 20}, requested_by="s")
     assert third.state is CommandState.BLOCKED and "per hour" in third.reasons[0]
     assert len(calls(svc)) == 2
+
+
+@pytest.mark.parametrize(("action", "params", "named"), [
+    ("climate.set_temperature", {"temperature": 20, "target_temp_high": 40}, "target_temp_high"),
+    ("lock.unlock", {"entity": "lock.other"}, "entity"),
+])
+async def test_a_param_the_policy_does_not_list_is_refused(
+        svc: HelmService, action: str, params: dict[str, Any], named: str) -> None:
+    c = await svc.request("ent_T", action, params, requested_by="seer")
+    assert c.state is CommandState.BLOCKED and calls(svc) == []
+    assert c.reasons == [f"the policy doesn't list {named} under limits, so it can't be sent"]
+
+
+def test_a_policy_without_limits_allows_no_params() -> None:
+    policy = Policy(name="fans")
+    assert check_limits(policy, {}) == []
+    assert check_limits(policy, {"percentage": 50}) == ["the policy doesn't list percentage under limits, so it can't be sent"]
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), "20", True, None])
+def test_only_a_number_is_within_a_minimum_and_a_maximum(value: Any) -> None:
+    policy = Policy(name="heat", limits={"temperature": Limit(min=15, max=26)})
+    assert check_limits(policy, {"temperature": value}) == [f"temperature={value!r} is not a number"]
 
 
 async def test_preview_changes_nothing(svc: HelmService) -> None:
