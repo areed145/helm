@@ -21,6 +21,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   blocked. **Before upgrading,** a node with a setup needs `lattice` in its config file, unless the setup is
   for its own site and nothing here knows of another, Relay included. Where people sign in, map a group that is for one site to `role@site`.
 - `helm mcp` and `helm preview` connect to Relay, so they can tell which sites are heard.
+- The files every piece's terminal console shares are Relay's latest: a console can have the browser keep a line of text
+  (areed145/relay#339). Nothing here uses it yet.
 - A command may only have the params its policy names under `limits`; any other is refused with the reason (#27). Before, a param nobody
   named went to the equipment unseen: `target_temp_high` got around a limit on `temperature`. **Before upgrading,** name every param your
   commands send, such as `limits: {brightness_pct: {}}`, which allows any value.
