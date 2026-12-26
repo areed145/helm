@@ -104,10 +104,19 @@ policies:
   - name: scenes
     match: {action: "scene.*"}
     confirm: false                                         # nothing to look for
+  - name: chokes
+    match: {action: "choke.set"}
+    limits: {percent: {min: 0, max: 100, required: true}}
+    confirm: {component: position, param: percent, tolerance: 1}   # what was asked for, give or take 1
 ```
 
 `component` is one of the target's components in Relay's last values. Put `on` and `off` in quotes: YAML reads them bare as
 true and false.
+
+A choke asked for 40 % reads 39.8. `tolerance` says how far from what is looked for a number may be, in the reading's own unit, and
+applies to what the adapter expects too. Without it the value has to be exact. `param` takes what to look for from the command, in place of a
+fixed `value`; that param has to be `required` under `limits`. When the reading was near enough before the command, a small change
+proves nothing, so the command is confirmed only at the end of `within`, with `it was already so`.
 
 ## Rate limits
 

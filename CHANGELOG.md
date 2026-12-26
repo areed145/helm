@@ -7,6 +7,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A command can be confirmed by a value that is near enough (areed145/relay#348): `confirm.tolerance` on a policy says how far off a number
+  may be, and `confirm.param` takes what to look for from the command. A choke asked for 40 % that reads 39.8 took effect. Without
+  `tolerance` a value still has to be exact.
 - A thermostat can be asked for a temperature (#51). `GET /actions` and `actions_for` say which values an action needs in `params`, each
   with its lowest and highest by the equipment and the policy both, its step, its unit and what it is now. The Home Assistant adapter
   reads those from the thermostat. `climate.set_temperature` is confirmed when the thermostat shows the temperature in its attributes, and
