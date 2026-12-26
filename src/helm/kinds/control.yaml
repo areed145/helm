@@ -43,10 +43,14 @@ kinds:
   - kind: control.hold.placed
     description: A person stopped one waiting command, every command to an entity, or every command at a site
     versions:
-      1: &hold {type: object, required: [hold_id, by], properties: {hold_id: {type: string}, command_id: {type: string}, target: {type: string}, site: {type: string}, by: {type: string}, reason: {type: string}}}
+      1: &hold {type: object, required: [hold_id, by], properties: {hold_id: {type: string}, command_id: {type: string}, target: {type: string}, site: {type: string}, for_work: {type: boolean}, by: {type: string}, reason: {type: string}}}
   - kind: control.hold.lifted
-    description: An approver ended a hold, and why. Nothing runs because of it
+    description: An approver ended a hold, or whoever placed one for their work did, and why. Nothing runs because of it
     versions: {1: *hold}
+  - kind: control.hold.overridden
+    description: Someone else lifted a hold a person placed for their work on equipment. That person (placed_by) has to be told
+    versions:
+      1: {type: object, required: [hold_id, target, by, reason, placed_by], properties: {hold_id: {type: string}, target: {type: string}, for_work: {type: boolean}, by: {type: string}, reason: {type: string}, placed_by: {type: string}}}
   - kind: control.setup.changed
     description: What a site adds to Helm (its policies, routes and roles) was sent or changed, by name
     versions:

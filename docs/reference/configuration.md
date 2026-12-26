@@ -37,7 +37,7 @@ lattice:                                 # asked which site a target is at, by t
   url: "http://lattice:8095"
   namespace: home
   scheme: ha_site                        # the identifier that names a site entity with Relay's site name (default: site)
-  hierarchy: location                    # the hierarchy that leads up to the site (default: the ontology's own choice)
+  hierarchy: location                    # leads up to the site, and says what is part of equipment on hold for work (default: the ontology's own)
   token: "${LATTICE_TOKEN}"
 ```
 

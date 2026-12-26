@@ -64,6 +64,8 @@ class HoldIn(BaseModel):
     command_id: str | None = Field(None, description="One waiting command")
     target: str | None = Field(None, description="Every command to one Lattice entity")
     site: str | None = Field(None, description="Every command at one site")
+    for_work: bool = Field(False, description="With a target: someone is working on it, so what is part of it is held too, and "
+                                              "it is theirs to lift")
     by: str | None = Field(None, description="Needed unless the token says who is asking")
     reason: str = ""
 
@@ -71,11 +73,14 @@ class HoldIn(BaseModel):
     def _one_thing(self) -> HoldIn:
         if sum(bool(v and v.strip()) for v in (self.command_id, self.target, self.site)) != 1:
             raise ValueError("a hold is on one thing: give a command_id, a target or a site")
+        if self.for_work and not self.target:
+            raise ValueError("a hold for work is on the equipment worked on: give a target")
         return self
 
 
 class LiftIn(BaseModel):
     reason: str = Field(description="Why it is safe to go on")
+    override: bool = Field(False, description="Lift someone else's hold for work. It is told apart on Relay and in the audit log")
     by: str | None = Field(None, description="Needed unless the token says who is asking")
 
 
@@ -245,13 +250,14 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
         """Stop a waiting command, or every command to an entity or at a site. Any person may; it needs no reason."""
         by = who.named(body.by, "by")
         return await call(lambda: svc.hold(by, command_id=body.command_id, target=body.target, site=body.site,
-                                           reason=body.reason, by_id=who.id))
+                                           for_work=body.for_work, reason=body.reason, by_id=who.id))
 
     @app.post("/holds/{hold_id}/lift")
     async def lift(who: Decider, hold_id: str, body: LiftIn) -> dict[str, Any]:
-        """End a hold. It takes a reason, and someone who may approve what it stops."""
+        """End a hold. It takes a reason, and someone who may approve what it stops. One for work is lifted by whoever placed
+        it, or by someone else with ``override``."""
         by = who.named(body.by, "by")
-        return await call(lambda: svc.lift(hold_id, by, body.reason, roles=who.roles, by_id=who.id))
+        return await call(lambda: svc.lift(hold_id, by, body.reason, override=body.override, roles=who.roles, by_id=who.id))
 
     @app.get("/audit")
     async def audit(who: Reader, command: str | None = None, limit: int = Query(200, ge=1, le=5000)) -> list[dict[str, Any]]:

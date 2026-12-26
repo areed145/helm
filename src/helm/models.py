@@ -105,12 +105,15 @@ class Confirmation(BaseModel):
 
 
 class Hold(BaseModel):
-    """A person's stop on one waiting command, one entity or one site. It lasts until an approver lifts it."""
+    """A person's stop on one waiting command, one entity or one site. It lasts until an approver lifts it, or, with
+    ``for_work``, until the person who placed it does."""
 
     id: str
     command_id: str | None = Field(None, description="The one waiting command it is on")
     target: str | None = Field(None, description="The Lattice entity id it is on: no command to it runs")
     site: str | None = Field(None, description="The site it is on: no command to anything there runs")
+    for_work: bool = Field(False, description="Someone is working on the target: "
+                                              "what is part of it is held too, and it is theirs to lift")
     by: str
     by_id: str | None = Field(None, description="The sign-in provider's id for them, when they signed in")
     reason: str = ""
@@ -119,6 +122,7 @@ class Hold(BaseModel):
     lifted_by_id: str | None = None
     lifted_at: datetime | None = None
     lift_reason: str | None = None
+    overridden: bool = Field(False, description="Whether someone else lifted a hold for work")
 
 
 class Command(BaseModel):

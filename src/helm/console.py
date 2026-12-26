@@ -275,7 +275,8 @@ def command_view(c: Row) -> RenderableType:
         out.append(Text(f"{words}{': ' + seen['why'] if seen.get('why') else ''}", style=STATE.get(seen["state"], WARN)))
     for h in c.get("holds") or []:
         what = "this command" if h["command_id"] else h["target"] or f"everything at {h['site']}"
-        out.append(Text(f"on hold by {h['by']} ({what})" + (f": {h['reason']}" if h["reason"] else ""), style=WARN))
+        who = h["by"] + (", who is working on it" if h.get("for_work") else "")
+        out.append(Text(f"on hold by {who} ({what})" + (f": {h['reason']}" if h["reason"] else ""), style=WARN))
     about: list[tuple[str, RenderableType]] = [("target", str(c["target"]))]
     if c.get("acts_on"):  # what the adapter found the target to be, such as a Home Assistant entity
         about.insert(0, ("acts on", str(c["acts_on"])))

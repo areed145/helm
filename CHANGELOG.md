@@ -11,6 +11,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   with its lowest and highest by the equipment and the policy both, its step, its unit and what it is now. The Home Assistant adapter
   reads those from the thermostat. `climate.set_temperature` is confirmed when the thermostat shows the temperature in its attributes, and
   refused when it doesn't fit the mode the thermostat is in, also when that changed while the command waited.
+- A hold on equipment can be for work on it: `for_work` on `POST /holds` (areed145/relay#345). It covers what is part of the equipment in
+  Lattice, and only whoever placed it lifts it. Someone else who may approve needs `override`, and the new event
+  `control.hold.overridden` says whose it was. Not knowing what a target is part of counts as held. Register the kinds at the
+  Relay hub again.
 
 ### Changed
 

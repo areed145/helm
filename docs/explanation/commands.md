@@ -87,7 +87,7 @@ Agents and services can do neither. A hold is on one of three things:
   window keeps running, so it expires on time. The hold ends when the command does. Whoever could approve the command can
   lift it, so not whoever asked for it.
 - **An entity.** Commands that wait can't be approved, and new ones are `blocked`, also those that need no approval. It
-  covers that Lattice id only, not what is inside or below it.
+  covers that Lattice id only, not what is inside or below it, unless it is [for work](#holds-for-work-on-equipment).
 - **A site.** The same, for everything at the site. Helm finds a target's site in
   [Lattice](../reference/configuration.md). When it can't tell, a hold on any site stops the command.
 
@@ -97,6 +97,30 @@ name no role, any person can. Each person's hold is their own: with two on the s
 Lifting runs nothing. A command that waited still needs its approvals, and a blocked one has to be asked for again. A
 command already handed to its adapter can't be held. One that is caught while Helm makes its last checks is blocked, also
 when the new hold is on another site, because there is no time left to ask where the target is.
+
+### Holds for work on equipment
+
+Someone who opens a compressor needs it, and everything on it, to stay as it is until they say they are clear. For that, place
+a hold on it with `for_work`:
+
+| | A hold on an entity | The same, for work |
+|---|---|---|
+| Stops commands to | That entity | That entity and everything that is part of it in Lattice |
+| Lifted by | Someone who may approve | Whoever placed it, with or without a role |
+| Someone else | The same as anyone who may approve | Someone who may approve, with `override`. `control.hold.overridden` names whose it was. When no policy for the equipment names a role, it takes one from any policy at its site |
+
+- **What is part of it** is read from [Lattice](../reference/configuration.md) each time, up the hierarchy in
+  `lattice.hierarchy`. **Check that this hierarchy has your equipment's parts in it**, because a part that isn't under the
+  equipment there isn't held. What it is itself part of, and what stands beside it, still runs.
+- **Not knowing counts as held.** When Lattice doesn't answer, doesn't know a target, or isn't set up, a hold for work stops
+  every command. Placing one works then too. While Lattice answers, equipment it doesn't know is refused, so a
+  misspelled id is noticed.
+- **An override is for when that person can't lift it.** First make sure that nobody is at the equipment, and that they
+  know before they come back. Helm publishes the event and pages nobody itself.
+
+!!! danger "It is not a lock"
+    A hold stops commands sent through Helm. A switch on the wall, a local panel or another system still starts the equipment.
+    Isolate it, and lock and tag it, as you would without Helm. See [the safety line](safety.md).
 
 ## Whose it is
 
