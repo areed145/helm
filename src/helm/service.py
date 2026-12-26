@@ -472,7 +472,8 @@ class HelmService:
             cmd = self._pending(command_id)
             self._may_approve(cmd, by, by_id, roles, site)
             if stops := held.reasons + self._held_since(cmd, held):
-                raise CommandError(f"{'; '.join(stops)}. Someone who may approve has to lift the hold first")
+                raise CommandError(f"{'; '.join(stops)}. The hold has to be lifted first: one for work by whoever placed it, any "
+                                   "other by someone who may approve")
             if any(_same(by, by_id, a.by, a.by_id) for a in cmd.approvals):
                 raise CommandError(f"{by} already approved this command")
             cmd.site = cmd.site or site  # where it was when someone said yes to it
@@ -798,9 +799,11 @@ class HelmService:
                     raise CommandError(f"{hold.by} is working on {hold.target}, so it is theirs to lift. If they can't, make "
                                        "sure that nobody is at the equipment, and then override it")
                 hold.overridden = hold.for_work
-                need = sorted({r for p in self.policies.policies for r in p.approvers
-                               if (site is None or p.match.site in (None, site))
-                               and (hold.site or fnmatchcase(str(hold.target), p.match.target))})
+                here = [p for p in self.policies.policies if site is None or p.match.site in (None, site)]
+                need = sorted({r for p in here for r in p.approvers
+                               if hold.site or fnmatchcase(str(hold.target), p.match.target)})
+                if hold.for_work and not need:  # its parts can have policies that the equipment itself has not
+                    need = sorted({r for p in here for r in p.approvers})
                 have = roles_at(roles if roles is not None else self.roles_of(by), site)
                 if need and not have & set(need):
                     raise CommandError(f"lifting this hold needs one of the roles {need}")

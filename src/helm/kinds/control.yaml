@@ -45,7 +45,7 @@ kinds:
     versions:
       1: &hold {type: object, required: [hold_id, by], properties: {hold_id: {type: string}, command_id: {type: string}, target: {type: string}, site: {type: string}, for_work: {type: boolean}, by: {type: string}, reason: {type: string}}}
   - kind: control.hold.lifted
-    description: An approver ended a hold, and why. Nothing runs because of it
+    description: An approver ended a hold, or whoever placed one for their work did, and why. Nothing runs because of it
     versions: {1: *hold}
   - kind: control.hold.overridden
     description: Someone else lifted a hold a person placed for their work on equipment. That person (placed_by) has to be told

@@ -34,9 +34,9 @@ def down(req: httpx.Request) -> httpx.Response:
     raise httpx.ConnectError("refused", request=req)
 
 
-def service(handler: Handler = lattice) -> HelmService:
+def service(handler: Handler = lattice, target: str = "*") -> HelmService:
     finder = LatticeSites(LatticeConfig(url="http://lattice", namespace="field"), httpx.MockTransport(handler))
-    policy = {"name": "all", "approvals": 0, "approvers": ["owners"]}
+    policy = {"name": "all", "match": {"target": target}, "approvals": 0, "approvers": ["owners"]}
     return HelmService(config(policies=[policy]), Database("memory"), MemoryBus("helm", "lake"), finder=finder)
 
 
@@ -123,6 +123,14 @@ async def test_whoever_placed_it_lifts_it_and_anyone_else_overrides_it() -> None
     assert (last.data["placed_by"], last.data["by"]) == ("cal", "adam")
     assert [r["event"] for r in svc.audit.entries(first.id)] == ["hold_placed", "hold_lifted"]
     assert [r["event"] for r in svc.audit.entries(second.id)] == ["hold_placed", "hold_overridden"]
+
+
+async def test_overriding_takes_a_role_when_only_a_part_has_a_policy() -> None:
+    svc = service(target="ent_VALVE")
+    hold = await svc.hold("cal", target="ent_COMPRESSOR", for_work=True)
+    with pytest.raises(CommandError, match="needs one of the roles"):
+        await svc.lift(hold.id, "dot", "we need it", override=True)
+    assert (await svc.lift(hold.id, "adam", "cal is clear", override=True)).overridden
 
 
 async def test_one_placed_while_a_command_is_checked_stops_it(monkeypatch: pytest.MonkeyPatch) -> None:

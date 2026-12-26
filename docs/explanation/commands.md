@@ -107,10 +107,11 @@ a hold on it with `for_work`:
 |---|---|---|
 | Stops commands to | That entity | That entity and everything that is part of it in Lattice |
 | Lifted by | Someone who may approve | Whoever placed it, with or without a role |
-| Someone else | The same as anyone who may approve | Someone who may approve, with `override`. `control.hold.overridden` names whose it was |
+| Someone else | The same as anyone who may approve | Someone who may approve, with `override`. `control.hold.overridden` names whose it was. When no policy for the equipment names a role, it takes one from any policy at its site |
 
 - **What is part of it** is read from [Lattice](../reference/configuration.md) each time, up the hierarchy in
-  `lattice.hierarchy`. What it is itself part of, and what stands beside it, still runs.
+  `lattice.hierarchy`. **Check that this hierarchy has your equipment's parts in it**, because a part that isn't under the
+  equipment there isn't held. What it is itself part of, and what stands beside it, still runs.
 - **Not knowing counts as held.** When Lattice doesn't answer, doesn't know a target, or isn't set up, a hold for work stops
   every command. Placing one works then too. While Lattice answers, equipment it doesn't know is refused, so a
   misspelled id is noticed.
