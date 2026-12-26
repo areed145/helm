@@ -158,6 +158,22 @@ async def test_what_moved_while_it_waited_is_asked_for_again() -> None:
     assert calls(svc) == []
 
 
+async def test_a_command_from_before_goes_by_its_own_sites_rules() -> None:
+    """It waited with the first site's one approval when this Helm was installed, and no site of its own."""
+    svc, _ = two(roles={"max": ["control"]})
+    c = await svc.request("ent_S", "pump.start", requested_by="bea")
+    c.site, c.policy, c.approvals_needed = None, "north-pumps", 1
+    svc._save(c)
+    with pytest.raises(CommandError, match="at south"):
+        await svc.approve(c.id, "nia")
+    c = await svc.approve(c.id, "max")  # control everywhere
+    assert c.state == "blocked" and "it goes by policy south-pumps now" in c.reasons[0] and calls(svc) == []
+    n = await svc.request("ent_S", "pump.start", requested_by="bea")
+    n.site = None
+    svc._save(n)
+    assert (await svc.reject(n.id, "sol", "not today")).state == "rejected"
+
+
 async def test_a_hold_is_lifted_by_the_people_of_its_site() -> None:
     svc, places = two()
     for h in (await svc.hold("bea", target="ent_S"), await svc.hold("bea", site="south")):
@@ -178,6 +194,9 @@ async def test_what_a_person_is_offered_goes_by_the_things_site() -> None:
     svc.set_up("south", Setup.model_validate(part), "adam")
     svc.set_up("north", Setup.model_validate({"roles": {"nia": ["control"]}}), "adam")
     assert [(await svc.actions("ent_S", by))[0]["own_approval"] for by in ("sol", "nia")] == [True, False]
+    svc.finder = Places(ent_S=None)
+    [on, off] = await svc.actions("ent_S", "sol")
+    assert not on["allowed"] and "can't tell which site ent_S is at" in on["reasons"][0] and not off["own_approval"]
 
 
 async def test_a_role_from_a_sign_in_can_be_for_one_site() -> None:

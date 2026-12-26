@@ -257,6 +257,10 @@ class HelmService:
         roles = [*self.cfg.roles.values(), *(self.cfg.sign_in.roles.values() if self.cfg.sign_in else ())]
         return bool(self._named()) or any("@" in r for have in roles for r in have)
 
+    async def _site(self, cmd: Command) -> str | None:
+        """The site a waiting command is about. One asked for before a rule here was for one site has none of its own."""
+        return cmd.site or await self._where(cmd.target)
+
     def _named(self) -> set[str]:
         """The sites that rules here are for."""
         matches = [p.match for p in self.policies.policies] + [r.match for r in self.cfg.routes]
@@ -364,10 +368,12 @@ class HelmService:
                 continue
             for offer in (o if isinstance(o, Offer) else Offer(action=o) for o in found):
                 cmd = self._new(target, offer.action, None, "api", "", None, None, site=site)
-                if self._route(cmd) != name or (policy := self.policies.find(cmd)) is None:
+                policy, unsure = first(self.policies.policies, cmd)
+                lost = unsure or first(self.cfg.routes, cmd)[1]  # listed, so whoever looks sees why it can't be asked for
+                if not lost and (policy is None or self._route(cmd) != name):
                     continue
                 seen = await self._foresee(cmd) if not offer.params and offer.why_not is None else await self._ask(cmd, offer)
-                seen["own_approval"] = seen["own_approval"] and person and bool(have & set(policy.approvers))
+                seen["own_approval"] = seen["own_approval"] and person and bool(policy and have & set(policy.approvers))
                 # what would be sent, and through what, is the preview's to say: it names addresses inside the house
                 said = {k: v for k, v in seen.items() if k not in ("would", "adapter")}
                 out.append({"action": offer.action, "params": []} | said)
@@ -436,7 +442,7 @@ class HelmService:
             raise CommandError(f"{by} is {'an agent' if kind is ActorKind.AGENT else 'a service'}, "
                                f"and only a person can {verb} {what}")
 
-    def _may_approve(self, cmd: Command, by: str, by_id: str | None, roles: list[str] | None) -> None:
+    def _may_approve(self, cmd: Command, by: str, by_id: str | None, roles: list[str] | None, site: str | None) -> None:
         """Refuse whoever could never approve this command, saying why."""
         own = _same(by, by_id, cmd.requested_by, cmd.requested_by_id)
         if own and not cmd.own_approval:
@@ -444,18 +450,27 @@ class HelmService:
         if not own and any(_same(by, by_id, o.name, o.id) for o in cmd.owners):  # even one who has since handed it on
             raise CommandError(f"{by} has had this command handed to them, so someone else has to approve it")
         have = roles if roles is not None else self.roles_of(by)
-        if cmd.approvers and not roles_at(have, cmd.site) & set(cmd.approvers):
-            raise CommandError(f"approving needs one of the roles {cmd.approvers}" + (f" at {cmd.site}" if cmd.site else ""))
+        if cmd.approvers and not roles_at(have, site) & set(cmd.approvers):
+            lost = self._by_site and site is None
+            raise CommandError(f"approving needs one of the roles {cmd.approvers}" + (
+                f" at {site}" if site else f", and Helm can't tell which site {cmd.target} is at" if lost else ""))
+
+    @staticmethod
+    def _asks(policy: Policy, cmd: Command) -> bool:
+        """Whether a policy asks for other approvals than the one a command was asked for under."""
+        return ((policy.approvals, policy.approvers, cmd.target in policy.own_approval)
+                != (cmd.approvals_needed, cmd.approvers, cmd.own_approval))
 
     async def approve(self, command_id: str, by: str, note: str = "", roles: list[str] | None = None,
                       by_id: str | None = None) -> Command:
         """Add one approval, which only a person can give. The requester can't approve their own command unless the policy
         lists its target under ``own_approval``. Nobody it was reassigned to can, and nobody can approve twice."""
         self._person(by, "approve")
-        held = await self.held(self.get(command_id))
+        asked = self.get(command_id)
+        held, site = await self.held(asked), await self._site(asked)
         with self.db.transaction():
             cmd = self._pending(command_id)
-            self._may_approve(cmd, by, by_id, roles)
+            self._may_approve(cmd, by, by_id, roles, site)
             if stops := held.reasons + self._held_since(cmd, held):
                 raise CommandError(f"{'; '.join(stops)}. Someone who may approve has to lift the hold first")
             if any(_same(by, by_id, a.by, a.by_id) for a in cmd.approvals):
@@ -474,10 +489,11 @@ class HelmService:
         self._person(by, "reject")
         if not (note := note.strip()):
             raise CommandError("say why: a rejection needs its reason in note")
+        site = await self._site(self.get(command_id))
         with self.db.transaction():
             cmd = self._pending(command_id)
             try:
-                self._may_approve(cmd, by, by_id, roles)
+                self._may_approve(cmd, by, by_id, roles, site)
             except CommandError as e:
                 owns = _same(by, by_id, cmd.owner, cmd.owner_id)
                 other = "As its owner you can cancel it" if owns else "Anyone can put it on hold"
@@ -540,6 +556,8 @@ class HelmService:
         moved = cmd.site is not None and site != cmd.site and self._by_site
         cmd.site = cmd.site or site  # it had none to go by if no rule was for one site when it was asked for
         policy, reasons = await self._evaluate(cmd, now(), held)
+        if policy and policy.name != cmd.policy and self._asks(policy, cmd):  # a yes under other rules isn't one under these
+            reasons.append(f"it goes by policy {policy.name} now, which asks for other approvals than it got, so ask again")
         if moved:  # what was approved was for equipment there
             reasons.append(f"{cmd.target} was at {cmd.site} when this was asked for, and " + (
                 f"is at {site} now" if site else "Helm can't tell where it is now") + ", so ask again")
@@ -711,14 +729,15 @@ class HelmService:
         self._person(by, "lift a hold on")
         if not (reason := reason.strip()):
             raise CommandError("say why: lifting a hold needs its reason")
-        site = (seen := self.holds.get(hold_id)).site or (await self._where(seen.target) if seen.target else None)
+        seen = self.holds.get(hold_id)
+        site = seen.site or await (self._site(self.get(seen.command_id)) if seen.command_id else self._where(str(seen.target)))
         with self.db.transaction():
             hold = self.holds.get(hold_id)
             cmd = None
             if hold.lifted_at is None and hold.command_id:
                 cmd = self._pending(hold.command_id)
                 try:
-                    self._may_approve(cmd, by, by_id, roles)
+                    self._may_approve(cmd, by, by_id, roles, site)
                 except CommandError as e:
                     raise CommandError(f"only someone who could approve this command can lift its hold: {e}") from e
                 if (_same(by, by_id, cmd.requested_by, cmd.requested_by_id)  # their own approval doesn't overrule someone else

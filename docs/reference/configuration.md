@@ -32,7 +32,8 @@ routes:                                  # first match picks the adapter
 policies:                                # first match decides; see Policies
   - {name: lights, match: {action: "light.*"}}
 lattice:                                 # asked which site a target is at, by the site_reachable interlock, and by a
-                                         # homeassistant adapter with a site, which entity a target is
+                                         # homeassistant adapter with a site, which entity a target is.
+                                         # Rules and roles for one site need it too, so a node with a site's setup does
   url: "http://lattice:8095"
   namespace: home
   scheme: ha_site                        # the identifier that names a site entity with Relay's site name (default: site)

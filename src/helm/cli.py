@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import os
 import sys
+from typing import Any
 
 from . import __version__
 from .config import Config, load_config
@@ -51,7 +53,18 @@ def _preview(cfg: Config, a: argparse.Namespace) -> None:
     from .app import build_service
 
     params = json.loads(a.params) if a.params else {}
-    print(json.dumps(asyncio.run(build_service(cfg).preview(a.target, a.action, params, requested_by="cli")), indent=2))
+
+    async def go() -> dict[str, Any]:
+        svc = build_service(cfg)
+        with contextlib.suppress(Exception):  # which sites are heard is Relay's to say; without it the preview says so
+            await asyncio.wait_for(svc.bus.start(), 5)
+        try:
+            return await svc.preview(a.target, a.action, params, requested_by="cli")
+        finally:
+            with contextlib.suppress(Exception):
+                await svc.bus.close()
+
+    print(json.dumps(asyncio.run(go()), indent=2))
 
 
 def _verify(cfg: Config, a: argparse.Namespace) -> None:
