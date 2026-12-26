@@ -36,6 +36,6 @@ labeled `helm`. The [Ops OS roadmap](https://areed145.github.io/relay/ops-os/roa
    from the case to the command, or start a chain from the requested event. Built.
 7. **Sign-in** ([relay#35](https://github.com/areed145/relay/issues/35), shared foundations): roles from Pocket ID at
    home and Microsoft at work instead of `roles:` in config. Built in Helm; it isn't on anywhere yet.
-8. **The safety line** ([relay#24](https://github.com/areed145/relay/issues/24)), then **work adapters**
+8. **[The safety line](../explanation/safety.md)** ([relay#24](https://github.com/areed145/relay/issues/24)), written, then **work adapters**
    ([relay#25](https://github.com/areed145/relay/issues/25)): OPC UA write through a DMZ broker, with the plant's own
    approval on top.

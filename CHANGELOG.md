@@ -39,6 +39,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- [The safety line](docs/explanation/safety.md): what Helm never replaces, what never gets a route, and what has to be true before it
+  writes at a work site (areed145/relay#24).
 - `GET /actions?target=` and the MCP tool `actions_for` list what can be asked of one entity, each with the approvals it needs, what
   would stop it, whether your own approval would count and what is expected after (areed145/relay#33). An adapter offers them with an optional `offers`; the Home Assistant
   one offers what switches the entity.

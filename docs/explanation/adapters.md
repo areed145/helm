@@ -27,4 +27,4 @@ routes:
 An adapter type is a plug-in under the `helm.adapters` entry-point group. See [Write an adapter](../how-to/write-an-adapter.md).
 
 At work, plant networks send data up and out through a DMZ, never down into the control layer. A work adapter writes
-through the DMZ to an approved endpoint, with its own approval on top of Helm's.
+through the DMZ to an approved endpoint, with its own approval on top of Helm's. [The safety line](safety.md) says what has to be true first.

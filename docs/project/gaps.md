@@ -5,9 +5,10 @@ What Helm doesn't cover yet, and the questions still open. Gaps that span pieces
 
 ## Not covered yet
 
-- **The safety line isn't written down** ([relay#24](https://github.com/areed145/relay/issues/24)). Helm should state
-  that it never replaces safety instrumented systems or management of change, and that writes stay inside the
-  approved network zones. Nothing writes at work until it does.
+- **One site's policies and roles apply at every site** ([relay#342](https://github.com/areed145/relay/issues/342)). With two
+  sites on one Helm, the first site's rule and approvers can decide for the second.
+- **A hold isn't enough for work on equipment** ([relay#345](https://github.com/areed145/relay/issues/345)). It covers one id,
+  and someone else can lift it. See [the safety line](../explanation/safety.md).
 - **Who approves is taken on trust until sign-in is on.** With `sign_in`, a person's name and roles come from a verified
   sign-in. Without it, roles come from `roles:` in config and the approver's name from the request body ([relay#35](https://github.com/areed145/relay/issues/35)).
 - **No interlock sees equipment state.** `window`, `lockout` and `site_reachable` know the time, a flag and whether the site is heard, not whether the door is
