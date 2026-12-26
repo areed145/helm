@@ -18,6 +18,7 @@ flowchart LR
 Every arrow writes an audit row and a `control.<site>.command.*` event.
 
 - [Principle and scope](scope.md)
+- [The safety line](safety.md): what Helm never replaces, and what comes before it writes at a work site.
 - [Commands](commands.md): states, approvals, expiry.
 - [Policies](policies.md): matching, limits, interlocks, rate limits, dry runs.
 - [Adapters](adapters.md): the only code that touches equipment.
