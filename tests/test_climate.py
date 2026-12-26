@@ -49,7 +49,8 @@ class Hall:
         """Relay hears of it. Its state has been the same all day, whatever its temperature is set to."""
         self.has = self.has | targets
         shown = {"value": self.mode, "quality": quality, "ref": "climate.hall", "source": "home-assistant",
-                 "attributes": self.has, "time": (now() - timedelta(seconds=ago)).isoformat(), "changed": (now() - timedelta(hours=9)).isoformat()}
+                 "attributes": self.has, "time": (now() - timedelta(seconds=ago)).isoformat(),
+                 "changed": (now() - timedelta(hours=9)).isoformat()}
         self.bus.last = {"ent_HALL": [{"site": "lake", "entity": "ent_HALL", "components": {"climate": shown}, "stale": {}}]}
 
     async def ask(self, **params: Any) -> Command:
@@ -115,7 +116,7 @@ async def test_a_temperature_that_does_not_take_is_not() -> None:
     c = await gone.ask(temperature=72)  # one temperature, for a thermostat that holds two
     gone.say()
     await gone.svc.confirm(now() + LATER)
-    assert gone.now(c)[0] is ConfirmState.UNCONFIRMED
+    assert gone.now(c) == (ConfirmState.UNCONFIRMED, "climate.hall is at no temperature, not at temperature 72")
 
 
 async def test_both_ends_must_show() -> None:

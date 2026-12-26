@@ -63,13 +63,21 @@ routes:
   - {match: {action: "valve.*"}, adapter: plant}
 ```
 
-If a target has actions that need no params, name them in an optional `offers`. Then [`GET /actions`](../reference/api.md) lists
+If a target has actions a person may ask for, name them in an optional `offers`. Then [`GET /actions`](../reference/api.md) lists
 them, and a person can ask for one from a button:
 
 ```python
-    async def offers(self, target: str) -> list[str]:
+    async def offers(self, target: str) -> list[str | Offer]:
         return ["valve.open", "valve.close"]
 ```
+
+An action that needs a value is an `Offer` that says which, so a person can be asked for it:
+
+```python
+        return [Offer(action="valve.set_position", params=[Param(name="position", min=0, max=100, unit="%", now=40)])]
+```
+
+Helm narrows `min` and `max` to the policy's `limits`. With `why_not` instead of `params`, it shows why the equipment can't take one now.
 
 Then `helm preview` a command for it, and check that the dry run says exactly what would be written.
 

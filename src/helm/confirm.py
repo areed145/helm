@@ -68,7 +68,9 @@ def right(value: dict[str, Any], want: Expected) -> bool:
 
 def words(says: Any) -> str:
     """``cool``, or ``at temperature 72`` for attributes."""
-    return "at " + ", ".join(f"{k} {v}" for k, v in says.items()) if isinstance(says, dict) else str(says)
+    if not isinstance(says, dict):
+        return str(says)
+    return "at " + ", ".join(f"no {k}" if v is None else f"{k} {v}" for k, v in says.items())
 
 
 def seen(states: list[dict[str, Any]], want: Expected) -> dict[str, Any] | None:
