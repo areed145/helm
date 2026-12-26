@@ -192,6 +192,11 @@ def test_only_a_number_is_within_a_minimum_and_a_maximum(value: Any) -> None:
     assert check_limits(policy, {"temperature": value}) == [f"temperature={value!r} is not a number"]
 
 
+def test_a_number_too_big_for_a_float_is_above_the_limit() -> None:
+    [why] = check_limits(Policy(name="heat", limits={"temperature": Limit(min=15, max=26)}), {"temperature": 10**400})
+    assert why.endswith("is above the limit 26")
+
+
 async def test_preview_changes_nothing(svc: HelmService) -> None:
     p = await svc.preview("ent_T", "climate.set_temperature", {"temperature": 10})
     assert p["allowed"] is False and p["policy"] == "thermostat" and p["would"]["params"] == {"temperature": 10}

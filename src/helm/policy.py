@@ -146,7 +146,7 @@ def check_limits(policy: Policy, params: dict[str, Any]) -> list[str]:
     """Why these params may not be sent. A param the policy doesn't name is refused, whatever it is: it can change what the
     command acts on, or get around the limit on another."""
     out = [f"the policy doesn't list {name} under limits, so it can't be sent" for name in params if name not in policy.limits]
-    for name, lim in policy.limits.items():
+    for name, lim in policy.limits.items():  # NaN is neither below a min nor above a max, so it is refused as no number
         if name not in params:
             if lim.required:
                 out.append(f"{name} is required")
@@ -155,7 +155,7 @@ def check_limits(policy: Policy, params: dict[str, Any]) -> list[str]:
         if lim.allowed is not None and v not in lim.allowed:
             out.append(f"{name}={v!r} is not one of {lim.allowed}")
         if lim.min is not None or lim.max is not None:
-            if not isinstance(v, int | float) or isinstance(v, bool) or not isfinite(v):  # NaN is above and below nothing
+            if not isinstance(v, int | float) or isinstance(v, bool) or (isinstance(v, float) and not isfinite(v)):
                 out.append(f"{name}={v!r} is not a number")
             elif lim.min is not None and v < lim.min:
                 out.append(f"{name}={v} is below the limit {lim.min:g}")
