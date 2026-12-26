@@ -83,20 +83,33 @@ class Limit(BaseModel):
     required: bool = False
 
 
+def _number(value: Any) -> bool:
+    try:
+        return isfinite(float(value))
+    except (TypeError, ValueError):
+        return False
+
+
 class Confirm(BaseModel):
-    """How to see that a command took effect. ``component`` and ``value`` replace what the adapter expects."""
+    """How to see that a command took effect. ``component`` with ``value`` or ``param`` replaces what the adapter expects."""
 
     model_config = ConfigDict(extra="forbid")
 
     within: str = "30s"
     component: str | None = None
     value: Any | None = None
+    param: str | None = Field(None, description="The command's param that says what the value should become")
+    tolerance: float | None = Field(None, gt=0, allow_inf_nan=False, description="How far from it a number may be")
 
     @model_validator(mode="after")
     def _whole(self) -> Confirm:
         parse_duration(self.within)
-        if (self.component is None) != (self.value is None):
-            raise ValueError("confirm needs component and value together, or neither")
+        if self.value is not None and self.param is not None:
+            raise ValueError("confirm takes value or param, not both")
+        if (self.component is None) != (self.value is None and self.param is None):
+            raise ValueError("confirm needs component and value or param together, or neither")
+        if self.tolerance is not None and self.value is not None and not _number(self.value):
+            raise ValueError(f"confirm.tolerance is for a number, and confirm.value is {self.value!r}")
         if isinstance(self.value, bool):  # YAML reads a bare on as true, and nothing would ever match it
             raise ValueError("confirm.value is true or false: put on, off, yes or no in quotes")
         return self
@@ -123,6 +136,8 @@ class Policy(BaseModel):
             raise ValueError("own_approval needs approvals and approvers: the roles whose own approval counts")
         if broad := [t for t in self.own_approval if not t.strip() or any(x in t for x in "*?[")]:
             raise ValueError(f"own_approval lists targets one by one, not patterns: {broad}")
+        if self.confirm and (p := self.confirm.param) and not (p in self.limits and self.limits[p].required):
+            raise ValueError(f"confirm.param {p!r} has to be under limits with required: true, so that every command has it")
         return self
 
 

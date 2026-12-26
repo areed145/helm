@@ -16,7 +16,7 @@ from helm.bus import MemoryBus
 from helm.confirm import PATIENCE, same
 from helm.db import Database, now
 from helm.models import Command, CommandState, ConfirmState
-from helm.policy import Confirm
+from helm.policy import Confirm, Policy
 from helm.service import HelmService
 
 from .conftest import config
@@ -54,8 +54,8 @@ class House:
         had[0]["components"][component] = shown
         self.bus.last = {"ent_DOOR": had}
 
-    async def ask(self, action: str = "lock.lock") -> Command:
-        return await self.svc.request("ent_DOOR", action, requested_by="adam")
+    async def ask(self, action: str = "lock.lock", **params: Any) -> Command:
+        return await self.svc.request("ent_DOOR", action, params, requested_by="adam")
 
     def now(self, cmd: Command) -> tuple[ConfirmState, str | None]:
         c = self.svc.get(cmd.id).confirmation
@@ -128,7 +128,7 @@ async def test_not_hearing_is_not_confirmed(monkeypatch: pytest.MonkeyPatch) -> 
 async def test_the_policy_can_name_a_better_witness_give_it_longer_or_ask_for_none() -> None:
     house = House(confirm={"component": "bolt", "value": "thrown", "within": "2m"})
     assert (await house.svc.preview("ent_DOOR", "lock.lock"))["expected"] == {"component": "bolt", "value": "thrown", "ref": None,
-                                                                               "attributes": None}
+                                                                               "attributes": None, "tolerance": None}
     c = await house.ask()
     house.say("locked")
     assert await house.svc.confirm(now() + LATER) == []
@@ -338,3 +338,46 @@ async def test_the_watcher_confirms_and_stops(monkeypatch: pytest.MonkeyPatch) -
 
 def test_numbers_as_text_are_the_numbers() -> None:
     assert same("40.0", 40) and same("on", "on") and not same("on", "off") and not same("1", True) and not same(None, 0)
+    assert same("39.8", 40, 0.5) and same("40.1", 40, 0.1) and not same("39.4", 40, 0.5) and not same("off", 40, 0.5)
+
+
+def choke(**confirm: Any) -> House:
+    how = {"component": "position", "param": "percent"} | confirm
+    house = House(limits={"percent": {"min": 0, "max": 100, "required": True}}, confirm=how)
+    house.say("20.1", component="position", ref="sensor.choke", ago=60)
+    return house
+
+
+@pytest.mark.parametrize(("reads", "tolerance", "why"), [
+    ("39.8", 0.5, None), ("40.0", None, None), ("39.8", None, "position is 39.8, not 40"), ("38", 0.5, "give or take 0.5"),
+])  # fmt: skip
+async def test_a_value_near_enough_to_what_was_asked_confirms(reads: str, tolerance: float | None, why: str | None) -> None:
+    house = choke(tolerance=tolerance)
+    c = await house.ask("lock.set", percent=40)
+    assert c.expected and (c.expected.value, c.expected.tolerance) == (40, tolerance)
+    house.say(reads, component="position", ref="sensor.choke")
+    if why is None:
+        assert await house.svc.confirm() == [c.id] and house.now(c) == (ConfirmState.CONFIRMED, None)
+        return
+    assert await house.svc.confirm() == []
+    assert await house.svc.confirm(now() + LATER) == [c.id]
+    state, said = house.now(c)
+    assert state is ConfirmState.UNCONFIRMED and said and why in said
+
+
+async def test_a_reading_that_wavers_near_what_was_asked_is_no_proof_it_moved() -> None:
+    house = choke(tolerance=1)
+    c = await house.ask("lock.set", percent=21)
+    house.say("20.2", component="position", ref="sensor.choke")
+    assert await house.svc.confirm() == [] and house.now(c)[0] is ConfirmState.WAITING
+    assert await house.svc.confirm(now() + LATER) == [c.id] and house.now(c) == (ConfirmState.CONFIRMED, "it was already so")
+
+
+@pytest.mark.parametrize(("limits", "confirm", "why"), [
+    ({}, {"param": "percent"}, "required: true"), ({"percent": {}}, {"param": "percent"}, "required: true"),
+    ({}, {"value": "on", "tolerance": 1}, "for a number"), ({}, {"value": 1, "param": "percent"}, "not both"),
+    ({}, {"value": 1, "tolerance": 0}, "greater than 0"),
+])  # fmt: skip
+def test_a_policy_that_could_never_confirm_is_refused(limits: dict[str, Any], confirm: dict[str, Any], why: str) -> None:
+    with pytest.raises(ValidationError, match=why):
+        Policy.model_validate({"name": "chokes", "limits": limits, "confirm": {"component": "position"} | confirm})
