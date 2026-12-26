@@ -7,8 +7,8 @@ What Helm doesn't cover yet, and the questions still open. Gaps that span pieces
 
 - **One site's policies and roles apply at every site** ([relay#342](https://github.com/areed145/relay/issues/342)). With two
   sites on one Helm, the first site's rule and approvers can decide for the second.
-- **A hold isn't enough for work on equipment** ([relay#345](https://github.com/areed145/relay/issues/345)). It covers one id,
-  and someone else can lift it. See [the safety line](../explanation/safety.md).
+- **A hold isn't enough for work on equipment** ([relay#345](https://github.com/areed145/relay/issues/345)). One on a piece of
+  equipment doesn't cover its parts, and someone else can lift it. See [the safety line](../explanation/safety.md).
 - **Who approves is taken on trust until sign-in is on.** With `sign_in`, a person's name and roles come from a verified
   sign-in. Without it, roles come from `roles:` in config and the approver's name from the request body ([relay#35](https://github.com/areed145/relay/issues/35)).
 - **No interlock sees equipment state.** `window`, `lockout` and `site_reachable` know the time, a flag and whether the site is heard, not whether the door is
