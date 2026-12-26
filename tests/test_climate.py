@@ -25,9 +25,10 @@ ALL = {"temperature": RANGE, "target_temp_low": RANGE, "target_temp_high": RANGE
 class Hall:
     """A pretend thermostat, and the last values Relay has of it."""
 
-    def __init__(self, mode: str = "cool", limits: dict[str, Any] | None = None, **targets: Any) -> None:
+    def __init__(self, mode: str = "cool", limits: dict[str, Any] | None = None, approvals: int = 0, **targets: Any) -> None:
         self.bus = MemoryBus("helm", "lake")
         self.mode, self.answers = mode, True
+        self.sent: list[str] = []
         self.has: dict[str, Any] = {"temperature": None, "target_temp_low": None, "target_temp_high": None, "min_temp": 44.6,
                                     "max_temp": 95.0, "target_temp_step": 0.5} | targets
         self.say(ago=600)
@@ -39,10 +40,12 @@ class Hall:
                 return httpx.Response(200, json={"unit_system": {"temperature": "°F"}})
             if req.url.path == "/api/states/climate.hall":
                 return httpx.Response(200, json={"state": self.mode, "attributes": self.has})
+            self.sent.append(req.url.path)
             return httpx.Response(200, json=[])
 
         ha = HomeAssistantAdapter("lake", "http://ha", "t", {"ent_HALL": "climate.hall"}, transport=httpx.MockTransport(home))
-        cfg = config(policies=[{"name": "heat", "match": {"action": SET}, "limits": ALL if limits is None else limits}])
+        cfg = config(policies=[{"name": "heat", "match": {"action": SET}, "approvals": approvals,
+                                "limits": ALL if limits is None else limits}])
         self.svc = HelmService(cfg, Database("memory"), self.bus, adapters={"house": ha})
 
     def say(self, ago: float = 0, quality: str = "good", **targets: Any) -> None:
@@ -112,9 +115,9 @@ async def test_a_temperature_that_does_not_take_is_not() -> None:
     hall.say(current_temperature=80)  # it says something else, and is still set to 79
     assert await hall.svc.confirm() == [] and await hall.svc.confirm(now() + LATER) == [c.id]
     assert hall.now(c) == (ConfirmState.UNCONFIRMED, "climate.hall is at temperature 79, not at temperature 72")
-    gone = Hall("heat_cool", target_temp_low=60, target_temp_high=82)
-    c = await gone.ask(temperature=72)  # one temperature, for a thermostat that holds two
-    gone.say()
+    gone = Hall(temperature=79)
+    c = await gone.ask(temperature=72)
+    gone.say(temperature=None)
     await gone.svc.confirm(now() + LATER)
     assert gone.now(c) == (ConfirmState.UNCONFIRMED, "climate.hall is at no temperature, not at temperature 72")
 
@@ -136,6 +139,31 @@ async def test_what_it_was_set_to_already_waits_for_the_deadline() -> None:
     assert hall.now(c) == (ConfirmState.CONFIRMED, "it was already so")
 
 
-async def test_no_temperature_at_all_is_refused() -> None:
-    c = await Hall(temperature=72).ask()
-    assert c.state is CommandState.BLOCKED and c.reasons == ["climate.set_temperature needs a temperature"]
+@pytest.mark.parametrize(("params", "why"), [
+    ({}, "it takes temperature as it is now, not nothing"),
+    ({"target_temp_low": 65, "target_temp_high": 75},
+     "it takes temperature as it is now, not target_temp_low and target_temp_high"),
+    ({"temperature": 72.3}, "temperature=72.3 is not in steps of 0.5"),
+    ({"temperature": 72, "hvac_mode": "heat"}, "climate.set_temperature sets no mode: ask for climate.set_hvac_mode"),
+])
+async def test_what_it_cannot_take_as_it_is_now_is_refused(params: dict[str, Any], why: str) -> None:
+    hall = Hall(temperature=79, limits=ALL | {"hvac_mode": {}})
+    c = await hall.ask(**params)
+    assert c.state is CommandState.BLOCKED and c.reasons == [why] and hall.sent == []
+
+
+async def test_a_low_above_its_high_is_refused() -> None:
+    c = await Hall("heat_cool", target_temp_low=60, target_temp_high=82).ask(target_temp_low=75, target_temp_high=70)
+    assert c.reasons == ["target_temp_low must be below target_temp_high"]
+
+
+async def test_a_mode_that_changed_while_it_waited_stops_it() -> None:
+    """One temperature, for a thermostat that has come to hold two, would become a pair nobody checked against the limits."""
+    hall = Hall(temperature=79, approvals=1)
+    c = await hall.ask(temperature=82)
+    assert c.state is CommandState.PENDING
+    hall.mode = "heat_cool"
+    hall.say(temperature=None, target_temp_low=60, target_temp_high=82)
+    c = await hall.svc.approve(c.id, "bea")
+    assert c.state is CommandState.FAILED and "it takes target_temp_low and target_temp_high as it is now" in c.reasons[0]
+    assert hall.sent == []

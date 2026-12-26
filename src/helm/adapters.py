@@ -102,6 +102,7 @@ _AFTER = {
 
 
 SET_TEMPERATURE = "climate.set_temperature"
+READ = 2.5  # seconds to wait for what a thermostat is set to: someone is looking at a page meanwhile
 _TARGET = ("temperature", "target_temp_low", "target_temp_high")  # a thermostat's attributes, and what sets each
 
 
@@ -121,6 +122,27 @@ def _thermostat(state: Any, unit: str | None) -> Offer:
     return Offer(action=SET_TEMPERATURE, params=[
         Param(name=name, now=now[name], min=_number(has.get("min_temp")), max=_number(has.get("max_temp")),
               step=_number(has.get("target_temp_step")), unit=unit) for name in names])
+
+
+def _misfit(offer: Offer, params: dict[str, Any]) -> str | None:
+    """Why a thermostat can't take these temperatures as it is now. One that holds a low and a high would make its own pair of a
+    single temperature, which may be past the policy's limits."""
+    if offer.why_not is not None:
+        return offer.why_not
+    if "hvac_mode" in params:  # it would change the mode too, and the temperature alone would pass for proof
+        return f"{SET_TEMPERATURE} sets no mode: ask for climate.set_hvac_mode"
+    asked, takes = {k: v for k, v in params.items() if k in _TARGET}, {p.name: p for p in offer.params}
+    if asked.keys() != takes.keys():
+        return f"it takes {' and '.join(takes)} as it is now, not {' and '.join(asked) or 'nothing'}"
+    for name, v in asked.items():
+        step = takes[name].step
+        if _number(v) is None:
+            return f"{name}={v!r} is not a number"
+        if step and abs(v / step - round(v / step)) > 1e-6:
+            return f"{name}={v} is not in steps of {step:g}"
+    if len(asked) == 2 and asked["target_temp_low"] >= asked["target_temp_high"]:
+        return "target_temp_low must be below target_temp_high"
+    return None
 
 
 def _clock(r: httpx.Response) -> dict[str, float]:
@@ -187,14 +209,14 @@ class HomeAssistantAdapter:
             return [await self._climate(entity)]
         return [a for a in _AFTER if a.startswith(domain + ".")]
 
-    def _http(self) -> httpx.AsyncClient:
-        return httpx.AsyncClient(base_url=self.url, timeout=self.timeout, transport=self.transport,
+    def _http(self, timeout: float | None = None) -> httpx.AsyncClient:
+        return httpx.AsyncClient(base_url=self.url, timeout=timeout or self.timeout, transport=self.transport,
                                  headers={"Authorization": f"Bearer {self.token}"})
 
     async def _climate(self, entity: str) -> Offer:
         """Reads the thermostat, since what it takes depends on its mode, and the unit its house uses."""
         try:
-            async with self._http() as http:
+            async with self._http(min(self.timeout, READ)) as http:
                 state, house = await asyncio.gather(http.get(f"/api/states/{entity}"), http.get("/api/config"))
             state.raise_for_status()
             house.raise_for_status()
@@ -214,14 +236,18 @@ class HomeAssistantAdapter:
             raise AdapterError(f"{cmd.target} was {cmd.acts_on} when this was asked for and is {entity} now, so ask again")
         return f"/api/services/{domain}/{service}", {"entity_id": entity, **cmd.params}
 
+    async def _fits(self, cmd: Command, entity: str) -> None:
+        """Refuses a temperature the thermostat can't take as it is now. Its mode may have changed since it was asked for."""
+        if why := _misfit(await self._climate(entity), cmd.params):
+            raise AdapterError(why)
+
     async def dry_run(self, cmd: Command) -> dict[str, Any]:
         path, body = await self._request(cmd)
         out = {"would": f"POST {self.url}{path}", "body": body, "acts_on": body["entity_id"]}
         if cmd.action == SET_TEMPERATURE:
-            wanted = {k: v for k, v in cmd.params.items() if k in _TARGET}
-            if not wanted:
-                raise AdapterError(f"{cmd.action} needs a temperature")
-            return out | {"expected": {"ref": body["entity_id"], "attributes": wanted}}
+            await self._fits(cmd, body["entity_id"])
+            return out | {"expected": {"ref": body["entity_id"],
+                                       "attributes": {k: v for k, v in cmd.params.items() if k in _TARGET}}}
         after = _AFTER.get(cmd.action)
         if after == "on" and any(k.startswith("brightness") and v in (0, "0") for k, v in cmd.params.items()):
             after = "off"  # Home Assistant turns a light off when told to turn it on at no brightness
@@ -231,6 +257,8 @@ class HomeAssistantAdapter:
         if cmd.acts_on is None and cmd.target not in self.entities:  # asked for before this adapter looked entities up
             raise AdapterError(f"what {cmd.target} was when this was asked for isn't known, so ask again")
         path, body = await self._request(cmd)
+        if cmd.action == SET_TEMPERATURE:
+            await self._fits(cmd, body["entity_id"])
         async with self._http() as http:
             r = await http.post(path, json=body)
         if r.status_code >= 400:

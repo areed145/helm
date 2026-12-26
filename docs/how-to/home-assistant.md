@@ -100,7 +100,9 @@ policies:
     confirm: {within: 5m}                            # a thermostat read through its maker's cloud takes minutes to show it
 ```
 
-`GET /actions` then says which of them it takes in the mode it is in, and within what. While it is off it takes none, and Helm says so.
+`GET /actions` then says which of them it takes in the mode it is in, and within what. While it has no temperature set, as an ecobee that is
+off, it takes none, and Helm says so. Helm reads the thermostat when a command is asked for and again right before it is sent, and refuses one
+that no longer fits its mode, that isn't in its steps or that would change its mode too.
 
 ## 5. Preview, then run
 
