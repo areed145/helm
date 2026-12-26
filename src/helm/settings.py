@@ -29,11 +29,27 @@ def parse_duration(text: str | int | float) -> timedelta:
     return timedelta(**{_UNITS[m.group(2)]: int(m.group(1))})
 
 
+_REF = re.compile(r"\$\{(\w+)\}")
+
+
 def env(value: str | None) -> str | None:
-    """``${NAME}`` reads the environment, so secrets stay out of the file."""
-    if value and value.startswith("${") and value.endswith("}"):
-        return os.environ.get(value[2:-1])
+    """``${NAME}`` reads the environment, so secrets stay out of the file.
+
+    It has to be the whole value. With anything around it, the text itself would be the secret.
+    """
+    if value and (ref := _REF.fullmatch(value)):
+        return os.environ.get(ref[1])
+    if value and "${" in value:
+        raise ValueError('a variable has to be the whole value, as in "${NAME}", with nothing around it and no default')
     return value
+
+
+def named(value: str | None) -> str | None:
+    """As ``env``, but a variable that is unset or empty is an error."""
+    got = env(value)
+    if value and not got:
+        raise ValueError(f"it is {value}, and that variable isn't set")
+    return got
 
 
 class Model(BaseModel):
@@ -46,6 +62,11 @@ class NatsConfig(Model):
     user: str | None = None
     password: str | None = None
     token: str | None = None
+
+    @field_validator("password", "token")
+    @classmethod
+    def _env(cls, v: str | None) -> str | None:
+        return named(v)
 
     def options(self) -> dict[str, Any]:
         return {k: v for k, v in {"user_credentials": self.creds, "user": self.user, "password": self.password,
@@ -77,9 +98,7 @@ class HttpConfig(Model):
     @classmethod
     def _env(cls, v: str | None) -> str | None:
         """Unset is an error, not "no token": that would leave the API open to anyone."""
-        if v and not (got := env(v)):
-            raise ValueError(f"http.token is {v}, and that variable isn't set")
-        return got if v else None
+        return named(v) or None
 
 
 class NodeConfig(Model):

@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import re
 from datetime import UTC, timedelta
 from email.utils import parsedate_to_datetime
@@ -29,6 +28,7 @@ from .confirm import SKEW
 from .db import now
 from .models import Command, Offer, Param
 from .plugins import load
+from .settings import env
 
 log = logging.getLogger("helm.adapters")
 
@@ -56,11 +56,6 @@ class Adapter(Protocol):
     # An adapter may also have ``async def offers(self, target: str) -> list[str | Offer]``: the actions that make sense for
     # a target now. One that needs no params is its name, such as ``light.turn_on``, and an ``Offer`` says which values the
     # others need. Helm then lists them for a person to ask for.
-
-
-def _env(v: str) -> str:
-    """``${NAME}`` reads the environment, so secrets stay out of config files."""
-    return os.environ.get(v[2:-1], "") if v.startswith("${") and v.endswith("}") else v
 
 
 class EntityFinder(Protocol):
@@ -181,7 +176,7 @@ class HomeAssistantAdapter:
             raise ValueError(f"adapter {name!r} has a site, so it needs lattice in the config to find its entities")
         self.name = name
         self.url = url.rstrip("/")
-        self.token = _env(token)
+        self.token = env(token) or ""
         self.entities = entities or {}
         self.site, self.scheme, self.finder = site, scheme, finder
         self.timeout = timeout

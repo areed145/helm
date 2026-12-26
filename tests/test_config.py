@@ -30,3 +30,35 @@ def test_a_file_that_asks_for_no_token_still_runs_open(tmp_path: Path, monkeypat
     assert not load_config(f).http.token
     monkeypatch.delenv("HELM_TOKEN")
     assert not load_config(f).http.token
+
+
+@pytest.mark.parametrize("section", [
+    "http: {token: SECRET}",
+    "nats: {password: SECRET}",
+    "nats: {token: SECRET}",
+    'lattice: {url: "http://l", namespace: home, token: SECRET}',
+])
+@pytest.mark.parametrize("secret", ["p-${SOME_SECRET}", " ${SOME_SECRET} ", "${SOME_SECRET:-}", "${A}${B}", "${SOME_SECRET"])
+def test_a_variable_with_anything_around_it_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, section: str, secret: str
+) -> None:
+    """It used to be taken as text, so the text in the file was the password."""
+    monkeypatch.setenv("SOME_SECRET", "s3")
+    f = tmp_path / "helm.yaml"
+    f.write_text(section.replace("SECRET", f'"{secret}"'))
+    with pytest.raises(ValidationError, match="has to be the whole value"):
+        load_config(f)
+
+
+@pytest.mark.parametrize("field", ["password", "token"])
+def test_the_nats_password_and_token_come_from_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
+    monkeypatch.setenv("SOME_SECRET", "s3")
+    f = tmp_path / "helm.yaml"
+    f.write_text(f'nats: {{{field}: "${{SOME_SECRET}}"}}')
+    assert load_config(f).nats.options()[field] == "s3"
+    for value in ("", None):
+        monkeypatch.setenv("SOME_SECRET", value) if value is not None else monkeypatch.delenv("SOME_SECRET")
+        with pytest.raises(ValidationError, match="isn't set"):
+            load_config(f)

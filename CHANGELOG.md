@@ -47,6 +47,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Helm won't start with a secret such as `"p-${NAME}"` or `"${NAME:-}"` (areed145/relay#231). A variable has to be the whole
+  value: with anything around it, the text in the file was taken as the secret. `nats.password` and `nats.token` read
+  the environment too (areed145/relay#227), and one whose variable isn't set is an error.
 - `NaN` no longer passes a `min` and a `max` (#27).
 - Four ways to a wrong or missing word on whether a command took effect (#39). A Helm that was down for long gives Relay its 5 minutes
   to answer. An old state that is only said again is no proof, with a Relay that says when a value `changed` (areed145/relay#320).
