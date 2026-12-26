@@ -47,14 +47,16 @@ To change the site, send the whole setup again: it replaces the old one, so what
   the order the sites first came. A setup can allow what was refused so far, and never loosen what is already there.
 - **It is about its own site only.** `match: {action: "pump.*"}` in hewie's setup fits a pump at hewie and no other. Helm asks
   [Lattice](../reference/configuration.md) where the target is, so the config file needs `lattice`. When Helm can't tell, a command that
-  a site's rule could decide is refused. Without `lattice` it can tell only on a node where Relay answers and hears no site but this one.
+  a site's rule could decide is refused. Without `lattice` it can tell only for the node's own site, and only while Relay
+  answers and neither Relay nor a setup or rule here names another site.
 - **A role counts at its site.** Someone who is an `owner` in hewie's setup can approve at hewie and nowhere else. The roles in the
   config file count everywhere. To give one there for one site, write `owner@hewie`, also under
   [`sign_in.roles`](sign-in.md): `{hewie-owners: ["owner@hewie"]}`. People who sign in have the roles of their groups only,
   so with sign-in a group that isn't mapped that way counts at every site.
 - **What moves is asked for again.** A command that waits is blocked when its target has moved to another site by the time it would run.
 - **A waiting command** keeps the approvals it was asked with. Its limits and interlocks are checked against the new
-  policies before it runs. It is blocked if none allows it anymore, or if another policy decides now that asks for other approvals.
+  policies before it runs. It is blocked if none allows it anymore, or if another policy decides now that asks for
+  other approvals or is for one site.
 - **Adapters stay in the file.** They hold the addresses and secrets of equipment. The devices needn't: with `site`, a
   [Home Assistant adapter](home-assistant.md#2-add-the-adapter) reads each one's entity from Lattice.
 

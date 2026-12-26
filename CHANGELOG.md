@@ -18,8 +18,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   roles count there: someone who approves at one site no longer does at the next. A target whose site can't be told is refused where a site's
   rule could decide. `match.site` and roles such as `owner@hewie` say the same in the config file and under `sign_in.roles`. A command says
   its `site`. A waiting command that another policy decides now, with other approvals, is
-  blocked. **Before upgrading,** a node with a setup needs `lattice` in its config file, unless Relay hears no site but its own. Where people
-  sign in, map a group that is for one site to `role@site`.
+  blocked. **Before upgrading,** a node with a setup needs `lattice` in its config file, unless the setup is
+  for its own site and nothing here knows of another, Relay included. Where people sign in, map a group that is for one site to `role@site`.
 - `helm mcp` and `helm preview` connect to Relay, so they can tell which sites are heard.
 - A command may only have the params its policy names under `limits`; any other is refused with the reason (#27). Before, a param nobody
   named went to the equipment unseen: `target_temp_high` got around a limit on `temperature`. **Before upgrading,** name every param your

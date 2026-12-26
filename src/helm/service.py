@@ -475,6 +475,7 @@ class HelmService:
                 raise CommandError(f"{'; '.join(stops)}. Someone who may approve has to lift the hold first")
             if any(_same(by, by_id, a.by, a.by_id) for a in cmd.approvals):
                 raise CommandError(f"{by} already approved this command")
+            cmd.site = cmd.site or site  # where it was when someone said yes to it
             cmd.approvals.append(Approval(by=by, by_id=by_id, at=now(), note=note))
             self._save(cmd)
             approved = self._event(cmd, "approved", by, note=note, approvals=len(cmd.approvals), needed=cmd.approvals_needed)
@@ -556,8 +557,9 @@ class HelmService:
         moved = cmd.site is not None and site != cmd.site and self._by_site
         cmd.site = cmd.site or site  # it had none to go by if no rule was for one site when it was asked for
         policy, reasons = await self._evaluate(cmd, now(), held)
-        if policy and policy.name != cmd.policy and self._asks(policy, cmd):  # a yes under other rules isn't one under these
-            reasons.append(f"it goes by policy {policy.name} now, which asks for other approvals than it got, so ask again")
+        if policy and policy.name != cmd.policy and (policy.match.site or self._asks(policy, cmd)):
+            # a yes under other rules isn't one under these, nor is one from another site's people
+            reasons.append(f"it goes by policy {policy.name} now, not {cmd.policy}, so ask again")
         if moved:  # what was approved was for equipment there
             reasons.append(f"{cmd.target} was at {cmd.site} when this was asked for, and " + (
                 f"is at {site} now" if site else "Helm can't tell where it is now") + ", so ask again")
