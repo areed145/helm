@@ -48,26 +48,58 @@ class SiteFinder(Protocol):
         """Which of ``sites`` the target is at, or ``None`` when that isn't known."""
         ...
 
+    async def current(self, entity: str) -> str:
+        """The id Lattice has for an entity now, which is another one after a merge."""
+        ...
+
+    async def above(self, target: str) -> set[str]:
+        """The target and everything it is part of."""
+        ...
+
+
+MOST_PATHS = 20  # how many ways up Lattice gives; with that many, there can be more
+
 
 class LatticeSites:
-    """Finds a target's site by walking up from it in Lattice. Where a thing is can change, so nothing is cached."""
+    """Finds a target's site, and what it is part of, by walking up from it in Lattice. Where a thing is can change, so
+    nothing is cached."""
 
     def __init__(self, cfg: LatticeConfig, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self.cfg = cfg
         self.transport = transport
 
-    async def site_of(self, target: str, sites: list[str]) -> str | None:
+    def _http(self) -> httpx.AsyncClient:
         token = _env(self.cfg.token)
-        headers = {"Authorization": f"Bearer {token}"} if token else {}
-        base = f"{self.cfg.url.rstrip('/')}/api/ns/{self.cfg.namespace}"
-        async with httpx.AsyncClient(headers=headers, timeout=self.cfg.timeout, transport=self.transport) as http:
-            params = {"hierarchy": self.cfg.hierarchy} if self.cfg.hierarchy else {}
-            r = await http.get(f"{base}/entities/{target}/path", params=params)
-            r.raise_for_status()
-            above = {step["id"] for path in r.json()["paths"] for step in path}
+        return httpx.AsyncClient(base_url=f"{self.cfg.url.rstrip('/')}/api/ns/{self.cfg.namespace}",
+                                 headers={"Authorization": f"Bearer {token}"} if token else {},
+                                 timeout=self.cfg.timeout, transport=self.transport)
+
+    async def _paths(self, http: httpx.AsyncClient, target: str) -> list[list[dict[str, Any]]]:
+        """Every way up from a target, each from the top down to it."""
+        params = {"hierarchy": self.cfg.hierarchy} if self.cfg.hierarchy else {}
+        r = await http.get(f"/entities/{quote(target, safe='')}/path", params=params)
+        if r.status_code == 404:
+            raise NotKnown(f"Lattice doesn't know {target}")
+        r.raise_for_status()
+        return list(r.json()["paths"])
+
+    async def current(self, entity: str) -> str:
+        async with self._http() as http:
+            return str((await self._paths(http, entity))[0][-1]["id"])
+
+    async def above(self, target: str) -> set[str]:
+        async with self._http() as http:
+            paths = await self._paths(http, target)
+        if len(paths) >= MOST_PATHS:
+            raise NotKnown(f"{target} is part of too many things to follow them all")
+        return {str(step["id"]) for path in paths for step in path}
+
+    async def site_of(self, target: str, sites: list[str]) -> str | None:
+        async with self._http() as http:
+            above = {step["id"] for path in await self._paths(http, target) for step in path}
             at = []
             for site in sites:
-                r = await http.get(f"{base}/lookup", params={"ref": f"{self.cfg.scheme}={site}"})
+                r = await http.get("/lookup", params={"ref": f"{self.cfg.scheme}={site}"})
                 r.raise_for_status()
                 if above & set(r.json()["entities"]):
                     at.append(site)

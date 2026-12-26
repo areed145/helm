@@ -13,7 +13,7 @@ then lives outside it, at a house and at a work site alike.
 |---|---|---|
 | **Safety systems**: emergency shutdowns, trips, relief, gas and fire detection | The site's own safety instrumented system, controllers and devices | Nothing. It doesn't write to them, bypass them, reset them or count as one of their layers |
 | **The controller's own limits and permissives** | The controller | Its [limits and interlocks](policies.md) come on top. A command that passes them can still be refused at the equipment, and that refusal stands |
-| **Locks and tags on equipment being worked on** | The person doing the work, with a lock on the isolating device | A [hold](commands.md#holds) stops commands sent through Helm, and nothing else. It isn't an isolation: someone who isn't doing the work can lift it, and one on a piece of equipment doesn't cover its parts |
+| **Locks and tags on equipment being worked on** | The person doing the work, with a lock on the isolating device | A [hold](commands.md#holds) stops commands sent through Helm, and nothing else. It isn't an isolation, also when it is [for work](commands.md#holds-for-work-on-equipment) and covers the equipment's parts: anything else can still start them |
 | **Permits to work and management of change** | The site's own process | Helm's approval is for one command. It doesn't approve a new setpoint range, a changed alarm or a piece of equipment used in a new way |
 | **The person at the equipment** | The local panel, switch or handwheel | Nothing yet stops Helm from acting after somebody has switched the same thing by hand ([relay#57](https://github.com/areed145/relay/issues/57)) |
 

@@ -40,6 +40,12 @@ class Places:
         site = self.at.get(target, "hewie")
         return site if site in sites else None
 
+    async def current(self, entity: str) -> str:
+        return entity
+
+    async def above(self, target: str) -> set[str]:
+        return {target}
+
 
 def node(cfg: Config | None = None, db: Database | None = None, places: Places | None = None) -> HelmService:
     return HelmService(cfg or bare(), db or Database("memory"), MemoryBus("helm", "lake"), finder=places or Places())

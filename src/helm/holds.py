@@ -2,6 +2,9 @@
 
 Calling one is cheap: any person may, and needs no reason. Lifting one takes a reason and someone who may approve. A
 hold never decides a command. A waiting command keeps waiting, and its approval window keeps running.
+
+A hold for work on equipment is stricter at both ends (relay#345). It is on what is part of the target too, and it is
+lifted by the person who placed it. Anyone else has to say that they override it, and an event tells whose it was.
 """
 
 from __future__ import annotations
@@ -35,13 +38,15 @@ class Held:
 
 
 def on(hold: Hold, cmd: Command) -> bool:
-    """Whether a hold on a command or an entity is on this one. Whether a site's is takes knowing where the target is."""
+    """Whether a hold is on this command by its id or its target's. Whether a site's is, or one for work on something the
+    target is part of, takes asking Lattice."""
     return hold.command_id == cmd.id if hold.command_id else hold.target is not None and hold.target == cmd.target
 
 
 def cause(hold: Hold) -> str:
     what = "this command" if hold.command_id else hold.target or f"everything at {hold.site}"
-    return f"{what} is on hold by {hold.by}" + (f": {hold.reason}" if hold.reason else "")
+    return f"{what} is on hold by {hold.by}" + (" for work on it" if hold.for_work else "") + (
+        f": {hold.reason}" if hold.reason else "")
 
 
 class HoldStore:
@@ -84,7 +89,7 @@ class HoldStore:
         )
 
 
-def new_hold(by: str, by_id: str | None, reason: str, command_id: str | None, target: str | None, site: str | None) -> Hold:
-    return Hold(
-        id=f"hold_{new_id()}", command_id=command_id, target=target, site=site, by=by, by_id=by_id, reason=reason, at=now()
-    )
+def new_hold(by: str, by_id: str | None, reason: str, command_id: str | None, target: str | None, site: str | None,
+             for_work: bool) -> Hold:
+    return Hold(id=f"hold_{new_id()}", command_id=command_id, target=target, site=site, for_work=for_work,
+                by=by, by_id=by_id, reason=reason, at=now())

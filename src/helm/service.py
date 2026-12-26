@@ -16,7 +16,7 @@ from typing import Any
 
 from relay import new_id
 
-from .adapters import Adapter, AdapterError, build_adapter
+from .adapters import Adapter, AdapterError, NotKnown, build_adapter
 from .audit import AuditLog
 from .bus import Bus, Outbox
 from .config import Config
@@ -661,7 +661,8 @@ class HelmService:
 
     # -- holds -----------------------------------------------------------------------------------------------
     async def held(self, cmd: Command) -> Held:
-        """What holds a command now. When the target's site isn't known, a hold on any site is taken to be on it."""
+        """What holds a command now. When the target's site isn't known, a hold on any site is taken to be on it, and so is
+        any hold for work when it isn't known what the target is part of."""
         active = self.holds.active()
         out = Held(holds=[h for h in active if on(h, cmd)], seen={h.id for h in active})
         out.reasons = [cause(h) for h in out.holds]
@@ -670,7 +671,34 @@ class HelmService:
             here = [h for h in sites if at is None or h.site == at]
             out.holds += here
             out.reasons += [cause(h) + ("" if at else f" (and Helm can't tell which site {cmd.target} is at)") for h in here]
+        if work := [h for h in active if h.for_work and not on(h, cmd)]:
+            for h, part in zip(work, await self._parts(cmd.target, [str(h.target) for h in work]), strict=True):
+                if part is not False:
+                    out.holds.append(h)
+                    out.reasons.append(cause(h) + (f" ({cmd.target} is part of it)" if part else
+                                                   f" (and Helm can't tell whether {cmd.target} is part of it)"))
         return out
+
+    async def _parts(self, target: str, held: list[str]) -> list[bool | None]:
+        """Whether a target is part of each held entity, asked of Lattice each time; None when that can't be told."""
+        if self.finder is None:
+            return [None] * len(held)
+        try:
+            above = await self.finder.above(target)
+        except Exception as e:
+            log.warning("can't tell what %s is part of (%s), so every hold for work is on it", target, type(e).__name__)
+            return [None] * len(held)
+
+        async def part(of: str) -> bool | None:
+            if of in above:
+                return True
+            try:  # it can have been merged into another since
+                return await self.finder.current(of) in above if self.finder else None
+            except Exception as e:
+                log.warning("can't tell what %s is now (%s), so the hold for work on it is on everything", of, type(e).__name__)
+                return None
+
+        return list(await asyncio.gather(*(part(of) for of in held)))
 
     async def _site_of(self, target: str, held: set[str]) -> str | None:
         if self.finder is None:
@@ -692,8 +720,8 @@ class HelmService:
 
     def _held_since(self, cmd: Command, held: Held) -> list[str]:
         """Holds called while a command was being checked. There is no time left to ask where the target is, so a new
-        hold on any site counts. Call it inside the transaction that decides."""
-        return [cause(h) for h in self.holds.active() if h.id not in held.seen and (h.site or on(h, cmd))]
+        hold on any site or for any work counts. Call it inside the transaction that decides."""
+        return [cause(h) for h in self.holds.active() if h.id not in held.seen and (h.site or h.for_work or on(h, cmd))]
 
     async def shown(self, commands: list[Command]) -> list[dict[str, Any]]:
         """Commands as a caller sees them: each with the ``holds`` on it while it waits."""
@@ -703,31 +731,51 @@ class HelmService:
                 | {"holds": [h.model_dump(mode="json") for h in (held[c.id].holds if c.id in held else [])]} for c in commands]
 
     async def hold(self, by: str, *, command_id: str | None = None, target: str | None = None, site: str | None = None,
-                   reason: str = "", by_id: str | None = None) -> Hold:
+                   for_work: bool = False, reason: str = "", by_id: str | None = None) -> Hold:
         """Stop one waiting command, every command to one entity, or every command at one site. Any person may. Each
-        person's hold is their own, so one lifted leaves the others; asking for the same one twice answers with the first."""
+        person's hold is their own, so one lifted leaves the others; asking for the same one twice answers with the first.
+        ``for_work`` is for someone who works on the entity: it covers what is part of it, and only they lift it."""
         self._person(by, "hold")
         command_id, target, site = ((v or "").strip() or None for v in (command_id, target, site))
         if sum(bool(v) for v in (command_id, target, site)) != 1:
             raise CommandError("a hold is on one thing: a command_id, a target or a site")
         if site and site not in (known := await self._sites()):  # a misspelled one would stop nothing
             raise CommandError(f"no site {site!r} here (have: {', '.join(sorted(known))})")
+        if for_work:
+            if not target:
+                raise CommandError("a hold for work is on the equipment worked on: give a target")
+            await self._known(target)
         with self.db.transaction():
             cmd = self._pending(command_id) if command_id else None
             scope = (command_id, target, site)
             for h in self.holds.active():
-                if (h.command_id, h.target, h.site, h.by) == (*scope, by):
+                if (h.command_id, h.target, h.site, h.for_work, h.by) == (*scope, for_work, by):
                     return h
-            hold = new_hold(by, by_id, reason.strip(), *scope)
+            hold = new_hold(by, by_id, reason.strip(), *scope, for_work)
             self.holds.add(hold)
             self._hold_event(hold, "placed", by, hold.reason, cmd)
         return hold
 
-    async def lift(self, hold_id: str, by: str, reason: str, *, roles: list[str] | None = None,
+    async def _known(self, target: str) -> None:
+        """Refuse an entity Lattice doesn't have: a misspelled one would leave the equipment running. When Lattice doesn't
+        answer the hold is placed, since stopping has to work then too."""
+        if self.finder is None:
+            return
+        try:
+            await self.finder.current(target)
+        except NotKnown as e:
+            raise CommandError(f"{e}, so a hold for work on it would not cover the equipment") from e
+        except Exception as e:
+            log.warning("placing a hold for work on %s without asking Lattice about it (%s)", target, type(e).__name__)
+
+    async def lift(self, hold_id: str, by: str, reason: str, *, override: bool = False, roles: list[str] | None = None,
                    by_id: str | None = None) -> Hold:
         """End a hold, with a reason. For one command it takes someone who could approve that command; for an entity or a
         site, someone with an approver role in a policy that covers it. Nothing runs because of it: a command that waited
-        still needs its approvals."""
+        still needs its approvals.
+
+        A hold for work is lifted by the person who placed it, whatever their roles. Someone else with the role can only with
+        ``override``, and ``control.hold.overridden`` says so to whoever is to be told."""
         self._person(by, "lift a hold on")
         if not (reason := reason.strip()):
             raise CommandError("say why: lifting a hold needs its reason")
@@ -745,7 +793,11 @@ class HelmService:
                 if (_same(by, by_id, cmd.requested_by, cmd.requested_by_id)  # their own approval doesn't overrule someone else
                         and not _same(by, by_id, hold.by, hold.by_id)):
                     raise CommandError(f"{hold.by} put your command on hold, so someone else has to lift it")
-            elif hold.lifted_at is None:
+            elif hold.lifted_at is None and not (hold.for_work and _same(by, by_id, hold.by, hold.by_id)):
+                if hold.for_work and not override:
+                    raise CommandError(f"{hold.by} is working on {hold.target}, so it is theirs to lift. If they can't, make "
+                                       "sure that nobody is at the equipment, and then override it")
+                hold.overridden = hold.for_work
                 need = sorted({r for p in self.policies.policies for r in p.approvers
                                if (site is None or p.match.site in (None, site))
                                and (hold.site or fnmatchcase(str(hold.target), p.match.target))})
@@ -755,13 +807,15 @@ class HelmService:
             hold.lifted_by, hold.lifted_by_id, hold.lifted_at, hold.lift_reason = by, by_id, now(), reason
             if not self.holds.lift(hold):
                 raise CommandError(f"{self.holds.get(hold_id).lifted_by} lifted this hold already")
-            self._hold_event(hold, "lifted", by, reason, cmd)
+            self._hold_event(hold, "overridden" if hold.overridden else "lifted", by, reason, cmd)
         return hold
 
     def _hold_event(self, hold: Hold, event: str, by: str, reason: str, cmd: Command | None) -> None:
         """A hold on a command is part of that command's audit trail and chain; any other has its own."""
         ref = cmd.id if cmd else hold.id
         scope = {k: v for k in ("command_id", "target", "site") if (v := getattr(hold, k))}
+        if hold.for_work:
+            scope |= {"for_work": True} | ({"placed_by": hold.by} if hold.overridden else {})
         self.audit.append(ref, by, f"hold_{event}", {"hold_id": hold.id, **scope, "note": reason})
         target = cmd.target if cmd else hold.target
         self.outbox.record(f"hold.{event}", ref, {"hold_id": hold.id, **scope, "by": by, "reason": reason},

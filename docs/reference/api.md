@@ -21,9 +21,9 @@ anyone else is refused. With only the shared token, or none, they are needed and
 | `POST /commands/{id}/reject` | `{"by": ..., "note": ...}`; `note` says why and is needed. Only someone who could approve it may |
 | `POST /commands/{id}/cancel` | `{"by": ...}`, its `owner` only: who asked for it, until it is reassigned |
 | `POST /commands/{id}/reassign` | `{"to": ..., "by": ..., "from": ..., "handover_id": ...}`: give a waiting command to another person. Its owner can, or a service carrying out a handover; an agent can't. `requested_by` doesn't change |
-| `POST /holds` | `{"command_id" or "target" or "site": ..., "by": ..., "reason": ...}`: stop one waiting command, every command to an entity, or every command at a site. Any person may; `reason` is optional. Each person's hold is their own, and all of them have to be lifted; the same person asking twice gets the hold they have |
+| `POST /holds` | `{"command_id" or "target" or "site": ..., "for_work": ..., "by": ..., "reason": ...}`: stop one waiting command, every command to an entity, or every command at a site. Any person may; `reason` is optional. Each person's hold is their own, and all of them have to be lifted; the same person asking twice gets the hold they have. `for_work` is with a `target`: [someone works on it](../explanation/commands.md#holds-for-work-on-equipment) |
 | `GET /holds?active=&limit=` | What is on hold now, newest first; `active=false` also lists holds that ended |
-| `POST /holds/{id}/lift` | `{"by": ..., "reason": ...}`: end a hold. `reason` is needed, and so is someone who may approve what it stops |
+| `POST /holds/{id}/lift` | `{"by": ..., "reason": ..., "override": ...}`: end a hold. `reason` is needed, and so is someone who may approve what it stops. One for work takes whoever placed it, or `override` |
 | `GET /audit?command=&limit=` | Audit rows |
 | `GET /audit/verify` | Check the hash chain |
 | `GET /api/policies` | The policies, in order |
@@ -37,4 +37,4 @@ anyone else is refused. With only the shared token, or none, they are needed and
 Errors: `401` for no token or one that proves nothing, `403` for a good token that may not do this or names someone
 else, `503` when the sign-in provider's keys can't be read, `404` for an unknown command, `409` for a decision that can't be made (approving your own command or one you have
 owned, approving twice, reassigning someone else's, a command that is no longer pending, an
-agent or a service approving, rejecting, holding or lifting a hold, a rejection without its reason, approving what is on hold, lifting a hold without the role), `422` for a malformed request.
+agent or a service approving, rejecting, holding or lifting a hold, a rejection without its reason, approving what is on hold, lifting a hold without the role, lifting someone's hold for work without `override`), `422` for a malformed request.
