@@ -83,6 +83,27 @@ policies:
     limits: {brightness_pct: {min: 1, max: 100}}     # and no other param
 ```
 
+A thermostat needs a temperature, so its policy names the params that set one:
+
+```yaml
+routes:
+  - {match: {action: "climate.set_temperature"}, adapter: lake-ha}
+policies:
+  - name: thermostat
+    match: {action: "climate.set_temperature"}
+    approvals: 1
+    approvers: [owners]
+    limits:                                          # in the unit your Home Assistant uses
+      temperature: {min: 60, max: 82}                # while it heats or cools
+      target_temp_low: {min: 60, max: 82}            # while it does both, it holds two
+      target_temp_high: {min: 60, max: 82}
+    confirm: {within: 5m}                            # a thermostat read through its maker's cloud takes minutes to show it
+```
+
+`GET /actions` then says which of them it takes in the mode it is in, and within what. While it has no temperature set, as an ecobee that is
+off, it takes none, and Helm says so. Helm reads the thermostat when a command is asked for and again right before it is sent, and refuses one
+that no longer fits its mode, that isn't in its steps or that would change its mode too.
+
 ## 5. Preview, then run
 
 ```bash

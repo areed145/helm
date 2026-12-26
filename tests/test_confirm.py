@@ -127,7 +127,8 @@ async def test_not_hearing_is_not_confirmed(monkeypatch: pytest.MonkeyPatch) -> 
 
 async def test_the_policy_can_name_a_better_witness_give_it_longer_or_ask_for_none() -> None:
     house = House(confirm={"component": "bolt", "value": "thrown", "within": "2m"})
-    assert (await house.svc.preview("ent_DOOR", "lock.lock"))["expected"] == {"component": "bolt", "value": "thrown", "ref": None}
+    assert (await house.svc.preview("ent_DOOR", "lock.lock"))["expected"] == {"component": "bolt", "value": "thrown", "ref": None,
+                                                                               "attributes": None}
     c = await house.ask()
     house.say("locked")
     assert await house.svc.confirm(now() + LATER) == []

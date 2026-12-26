@@ -55,11 +55,33 @@ class Owner(BaseModel):
 
 
 class Expected(BaseModel):
-    """What the world shows once a command took effect: a last value on Relay of the command's target."""
+    """What the world shows once a command took effect: a last value on Relay of the command's target, or its attributes."""
 
-    value: Any = Field(description="What it should be, such as 'on' or 'locked'")
+    value: Any = Field(None, description="What it should be, such as 'on' or 'locked'; null when its attributes say it")
+    attributes: dict[str, Any] | None = Field(None, description="What the value's attributes should be, such as a thermostat's "
+                                                                "temperature: 72, which is no part of the value itself")
     ref: str | None = Field(None, description="The source's own name for the thing, such as light.porch")
     component: str | None = Field(None, description="Which of the target's components shows it")
+
+
+class Param(BaseModel):
+    """A value someone has to give for an action."""
+
+    name: str = Field(description="What the action calls it, such as temperature")
+    min: float | None = Field(None, description="The lowest it may be, by the equipment and the policy both")
+    max: float | None = None
+    step: float | None = Field(None, description="What it goes up and down by")
+    unit: str | None = None
+    allowed: list[Any] | None = Field(None, description="The only values the policy allows, if it lists them")
+    now: Any | None = Field(None, description="What it is set to now")
+
+
+class Offer(BaseModel):
+    """An action that makes sense for a target now, as its adapter says it."""
+
+    action: str
+    params: list[Param] = Field(default_factory=list, description="The values it needs; empty for one that needs none")
+    why_not: str | None = Field(None, description="Why the equipment can't take it now, such as a thermostat that is off")
 
 
 class ConfirmState(StrEnum):

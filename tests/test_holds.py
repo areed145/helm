@@ -102,8 +102,8 @@ async def test_a_hold_called_while_a_command_is_checked_still_stops_it(monkeypat
     await svc.approve(c.id, "adam")
     checks = svc.policies.checks
 
-    async def slow(policy: Any, cmd: Command, at: Any) -> list[str]:
-        out = await checks(policy, cmd, at)
+    async def slow(policy: Any, cmd: Command, at: Any, limited: bool) -> list[str]:
+        out = await checks(policy, cmd, at, limited)
         await svc.hold("cal", **{scope: {"command_id": c.id, "target": "ent_DOOR", "site": "lake"}[scope]})
         return out
 

@@ -28,7 +28,7 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .bus import Bus
-from .models import Command
+from .models import Command, Param
 from .plugins import load
 from .reach import SiteFinder, SiteReachable
 from .settings import parse_duration
@@ -164,6 +164,22 @@ def check_limits(policy: Policy, params: dict[str, Any]) -> list[str]:
     return out
 
 
+def narrow(policy: Policy, params: list[Param]) -> tuple[list[Param], list[str]]:
+    """The values an action needs, each within what the policy allows, and why it can't be asked for as it is."""
+    names = {p.name for p in params}
+    why = [f"the policy doesn't list {p.name} under limits, so it can't be sent" for p in params if p.name not in policy.limits]
+    why += [f"{name} is required" for name, lim in policy.limits.items() if lim.required and name not in names]
+    out = []
+    for p in params:
+        lim = policy.limits.get(p.name) or Limit()
+        lows, highs = [x for x in (p.min, lim.min) if x is not None], [x for x in (p.max, lim.max) if x is not None]
+        p = p.model_copy(update={"min": max(lows, default=None), "max": min(highs, default=None), "allowed": lim.allowed})
+        if p.min is not None and p.max is not None and p.min > p.max:
+            why.append(f"the policy allows no {p.name} that it can be set to")
+        out.append(p)
+    return out, why
+
+
 class Policies:
     def __init__(self, policies: list[Policy], bus: Bus | None = None, finder: SiteFinder | None = None) -> None:
         names = [p.name for p in policies]
@@ -175,9 +191,10 @@ class Policies:
     def find(self, cmd: Command) -> Policy | None:
         return next((p for p in self.policies if p.match.fits(cmd)), None)
 
-    async def checks(self, policy: Policy, cmd: Command, at: datetime) -> list[str]:
-        """Every reason the command may not run now: its limits, then its interlocks."""
-        out = check_limits(policy, cmd.params)
+    async def checks(self, policy: Policy, cmd: Command, at: datetime, limited: bool = True) -> list[str]:
+        """Every reason the command may not run now: its limits, then its interlocks. ``limited`` is false for one that still
+        needs its values."""
+        out = check_limits(policy, cmd.params) if limited else []
         for il in self._interlocks[policy.name]:
             if (why := await il.check(cmd, at)) is not None:
                 out.append(why)
