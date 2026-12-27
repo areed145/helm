@@ -46,6 +46,12 @@ CREATE INDEX IF NOT EXISTS helm_commands_state ON helm_commands (state, created)
 CREATE TABLE IF NOT EXISTS helm_unconfirmed (
   command_id TEXT PRIMARY KEY,
   succeeded  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS helm_command_keys (
+  requested_by TEXT NOT NULL,
+  key          TEXT NOT NULL,
+  command_id   TEXT NOT NULL,
+  PRIMARY KEY (requested_by, key)
 )
 """
 
@@ -78,11 +84,9 @@ class HelmService:
                 raise ValueError(f"route to unknown adapter {r.adapter!r}")
         self.setups = SetupStore(db)
         self.left_out: dict[str, str]  # a stored setup that no longer fits the file, and why
-        sound, self.left_out = self._sound(self.setups.rows())
         self.policies: Policies
-        self._use(self._run_by(sound))
-        for site, why in self.left_out.items():
-            log.error("%s's setup is left out: %s", site, why)
+        self._read: list[dict[str, Any]] | None = None  # the stored setups this goes by
+        self._catch_up()
         self._tasks: list[asyncio.Task[None]] = []
         self._unheard: dict[str, datetime] = {}  # a command Relay was asked about in vain -> since when
 
@@ -132,6 +136,7 @@ class HelmService:
     def health(self) -> dict[str, Any]:
         """Not ok when an event was refused by its check, so nobody heard it, nor when a site's setup is left out: its
         commands are refused, or go by another policy."""
+        self._catch_up()
         n = self.outbox.refused()
         wrong = [f"{n} event{'s' if n > 1 else ''} refused before reaching Relay; see the log, fix it and restart"] if n else []
         wrong += [f"{site}'s setup is left out: {why}" for site, why in self.left_out.items()]
@@ -141,6 +146,7 @@ class HelmService:
         return out
 
     def info(self) -> dict[str, Any]:
+        self._catch_up()
         return {"site": self.cfg.site, "relay": self.cfg.relay.enabled, "connected": self.bus.connected,
                 "holds": len(self.holds.active()),
                 "unsent_events": self.outbox.unsent(), "refused_events": self.outbox.refused(),
@@ -152,8 +158,22 @@ class HelmService:
     def _run_by(self, setups: dict[str, Setup]) -> Running:
         return Running(merge(self.file, setups, list(self.adapters)), self.bus, self.finder)
 
-    def _use(self, run: Running) -> None:
-        self.cfg, self.policies = run.cfg, run.policies
+    def _catch_up(self) -> None:
+        """Go by the setups as they are stored now. Another Helm on this database, such as ``helm mcp`` beside ``helm serve``,
+        can have changed one, so this comes before anything is decided."""
+        rows = self.setups.rows()
+        if rows == self._read:
+            return
+        sound, left = self._sound(rows)
+        run = self._run_by(sound)
+        self.cfg, self.policies, self.left_out, self._read = run.cfg, run.policies, left, rows
+        for site, why in left.items():
+            log.error("%s's setup is left out: %s", site, why)
+
+    def in_force(self) -> list[Policy]:
+        """Every policy, those the sites added included."""
+        self._catch_up()
+        return self.policies.policies
 
     def _sound(self, rows: list[dict[str, Any]]) -> tuple[dict[str, Setup], dict[str, str]]:
         """The stored setups that fit the file and each other, and why each of the rest doesn't."""
@@ -181,7 +201,7 @@ class HelmService:
             raise ValueError(f"site {site!r} must be lowercase letters, digits, '-' or '_'")
         with self.db.transaction():
             rows = self.setups.rows()
-            sound, left = self._sound([r for r in rows if r["site"] != site])
+            sound, _ = self._sound([r for r in rows if r["site"] != site])
             wanted = sound | {site: setup}
             run = self._run_by({s: wanted[s] for s in dict.fromkeys([*(r["site"] for r in rows), site]) if s in wanted})
             changed = loads(dumps(setup.stored())) != next((r["body"] for r in rows if r["site"] == site), None)
@@ -192,20 +212,16 @@ class HelmService:
             if changed:
                 self.setups.put(site, setup, by)
                 self._setup_event("changed", site, by, setup)
-        self.left_out = left
-        self._use(run)
+        self._catch_up()
         return plan
 
     def take_down(self, site: str, by: str) -> Stored:
         """Take away everything a site added. What only its policies allowed is refused again."""
         with self.db.transaction():
             gone = self.setup(site)
-            sound, left = self._sound([r for r in self.setups.rows() if r["site"] != site])
-            run = self._run_by(sound)
             self.setups.remove(site)
             self._setup_event("removed", site, by, gone.setup)
-        self.left_out = left
-        self._use(run)
+        self._catch_up()
         return gone
 
     def _setup_event(self, what: str, site: str, by: str, setup: Setup) -> None:
@@ -230,8 +246,11 @@ class HelmService:
         return Command.model_validate(loads(r["body"]))
 
     def commands(self, state: CommandState | None = None, target: str | None = None, limit: int = 100,
-                 owner: str | None = None) -> list[Command]:
+                 owner: str | None = None, key: str | None = None) -> list[Command]:
         sql, args = "SELECT body FROM helm_commands WHERE 1=1", []
+        if key:
+            sql += " AND id IN (SELECT command_id FROM helm_command_keys WHERE key = ?)"
+            args.append(key)
         if state:
             sql += " AND state = ?"
             args.append(state.value)
@@ -253,6 +272,7 @@ class HelmService:
         return measure((Command.model_validate(loads(r["body"])) for r in rows), self.cfg.site, days, until)
 
     def roles_of(self, person: str) -> list[str]:
+        self._catch_up()
         return self.cfg.roles.get(person, [])
 
     # -- the path of a command -------------------------------------------------------------------------------
@@ -268,6 +288,7 @@ class HelmService:
 
     async def _site(self, cmd: Command) -> str | None:
         """The site a waiting command is about. One asked for before a rule here was for one site has none of its own."""
+        self._catch_up()
         return cmd.site or await self._where(cmd.target)
 
     def _named(self) -> set[str]:
@@ -277,6 +298,7 @@ class HelmService:
 
     async def _where(self, target: str) -> str | None:
         """The site a target is at, read again each time. None when nothing here depends on it, or when it can't be told."""
+        self._catch_up()
         if not self._by_site:
             return None
         if self.finder is not None:
@@ -290,6 +312,7 @@ class HelmService:
 
     async def _evaluate(self, cmd: Command, at: datetime, held: Held | None = None,
                         limited: bool = True) -> tuple[Policy | None, list[str]]:
+        self._catch_up()
         reasons = list((held or await self.held(cmd)).reasons)
         policy, unsure = first(self.policies.policies, cmd)
         if unsure or first(self.cfg.routes, cmd)[1]:
@@ -301,11 +324,10 @@ class HelmService:
             reasons.append("no policy allows this command")
             return None, reasons
         reasons += await self.policies.checks(policy, cmd, at, limited)
-        if policy.max_per_hour is not None:
-            since = iso(at - timedelta(hours=1))
-            row = self.db.one("SELECT COUNT(*) AS n FROM helm_commands WHERE target = ? AND action = ? "
-                              "AND state IN ('running', 'succeeded', 'failed') AND created >= ?",
-                              (cmd.target, cmd.action, since))
+        if policy.max_per_hour is not None:  # by when each started: one can wait for its approval longer than an hour
+            row = self.db.one("SELECT COUNT(*) AS n FROM helm_commands c JOIN helm_audit a ON a.command_id = c.id "
+                              "WHERE c.target = ? AND c.action = ? AND a.event = 'started' AND a.at >= ?",
+                              (cmd.target, cmd.action, iso(at - timedelta(hours=1))))
             if row and int(row["n"]) >= policy.max_per_hour:
                 reasons.append(f"more than {policy.max_per_hour} per hour on {cmd.target}")
         return policy, reasons
@@ -388,15 +410,32 @@ class HelmService:
                 out.append({"action": offer.action, "params": []} | said)
         return out
 
+    def _asked(self, requested_by: str, key: str) -> Command | None:
+        """The command someone asked for with a key, if they did."""
+        r = self.db.one("SELECT command_id FROM helm_command_keys WHERE requested_by = ? AND key = ?", (requested_by, key))
+        return self.get(r["command_id"]) if r else None
+
+    @staticmethod
+    def _again(cmd: Command, target: str, action: str, params: dict[str, Any] | None) -> Command:
+        if (cmd.target, cmd.action, cmd.params) != (target, action, dict(params or {})):
+            raise CommandError(f"that key was used for another command, {cmd.action} on {cmd.target} ({cmd.id})")
+        return cmd
+
     async def request(self, target: str, action: str, params: dict[str, Any] | None = None, *, requested_by: str,
                       reason: str = "", case_id: str | None = None, correlation: str | None = None,
-                      causation: str | None = None, requested_by_id: str | None = None) -> Command:
+                      causation: str | None = None, requested_by_id: str | None = None, key: str | None = None) -> Command:
         """Ask for a command. It runs at once if its policy needs no approvals, else waits as ``pending``.
+
+        ``key`` makes asking again safe: whoever asks a second time with the same one gets the command they have, whatever
+        became of it, and no other is made.
 
         ``causation`` is the id of the message that directly caused the request (say, the Dispatch event a step
         acted on); a person's own request has none."""
+        if key and (had := self._asked(requested_by, key)):
+            return self._again(had, target, action, params)
         cmd = self._new(target, action, params, requested_by, reason, case_id, correlation, requested_by_id,
                         await self._where(target))
+        cmd.key = key
         at = cmd.created
         policy, reasons = await self._evaluate(cmd, at)
         if cmd.adapter:
@@ -417,6 +456,12 @@ class HelmService:
         if cmd.correlation is None:
             cmd.correlation = first
         with self.db.transaction():
+            if key and not self.db.execute(  # the first of two asked at once is the one
+                "INSERT INTO helm_command_keys (requested_by, key, command_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+                (requested_by, key, cmd.id)):
+                first_one = self._asked(requested_by, key)
+                assert first_one is not None
+                return self._again(first_one, target, action, params)
             cmd.state = CommandState.BLOCKED if reasons else CommandState.PENDING
             cmd.reasons = reasons
             self._save(cmd, new=True)
@@ -724,6 +769,7 @@ class HelmService:
 
     async def _sites(self) -> set[str]:
         """Every site this Helm knows of. Relay not answering leaves its own, those set up here and those its policies name."""
+        self._catch_up()
         out = {self.cfg.site, *(r["site"] for r in self.setups.rows())}
         out |= self._named()
         out |= {str(i["site"]) for p in self.policies.policies for i in p.interlocks if i.get("site")}
@@ -811,7 +857,7 @@ class HelmService:
                     raise CommandError(f"{hold.by} is working on {hold.target}, so it is theirs to lift. If they can't, make "
                                        "sure that nobody is at the equipment, and then override it")
                 hold.overridden = hold.for_work
-                here = [p for p in self.policies.policies if site is None or p.match.site in (None, site)]
+                here = [p for p in self.in_force() if site is None or p.match.site in (None, site)]
                 need = sorted({r for p in here for r in p.approvers
                                if hold.site or fnmatchcase(str(hold.target), p.match.target)})
                 if hold.for_work and not need:  # its parts can have policies that the equipment itself has not

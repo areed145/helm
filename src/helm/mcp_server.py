@@ -77,7 +77,7 @@ def build_server(svc: HelmService) -> Any:
     @mcp.tool
     def policies() -> list[dict[str, Any]]:
         """Every policy: what it matches, approvals needed, limits and interlocks."""
-        return [p.model_dump(mode="json") for p in svc.policies.policies]
+        return [p.model_dump(mode="json") for p in svc.in_force()]
 
     @mcp.tool
     async def preview(target: str, action: str, params: dict[str, Any] | None = None) -> dict[str, Any]:

@@ -9,6 +9,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 - `GET /api/measures` and the MCP tool `get_measures` say how the commands of the last days went: how many are in each state, how many
   were seen to work, and how long approval took (#62).
+- `POST /commands` takes a `key` (areed145/relay#225). Whoever loses the answer can ask again with the same one, and gets the command they
+  already have, so nothing is switched twice. `GET /commands?key=` says whether it was heard without asking again.
 - A command can be confirmed by a value that is near enough (areed145/relay#348): `confirm.tolerance` on a policy says how far off a number
   may be, and `confirm.param` takes what to look for from the command. A choke asked for 40 % that reads 39.8 took effect. Without
   `tolerance` a value still has to be exact.
@@ -51,6 +53,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Every Helm on one database goes by a site's setup as it is now (#65). A running `helm mcp` kept the policies it started with, so after
+  `helm serve` was given a stricter setup, or had one taken away, an agent could still run what the old one allowed.
+- `max_per_hour` counts from when a command ran, not from when it was asked for (#64). One that waited long for its approval was not
+  counted, so another could run right after it.
 - Helm won't start with a secret such as `"p-${NAME}"` or `"${NAME:-}"` (areed145/relay#231). A variable has to be the whole
   value: with anything around it, the text in the file was taken as the secret. `nats.password` and `nats.token` read
   the environment too (areed145/relay#227), and one whose variable isn't set is an error.

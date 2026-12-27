@@ -120,7 +120,8 @@ proves nothing, so the command is confirmed only at the end of `within`, with `i
 
 ## Rate limits
 
-`max_per_hour` counts commands with the same target and action that ran in the last hour.
+`max_per_hour` counts commands with the same target and action that ran in the last hour. It goes by when each one
+started, not by when it was asked for.
 
 ## Dry runs
 

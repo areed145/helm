@@ -40,6 +40,8 @@ class CommandIn(BaseModel):
     case_id: str | None = None
     correlation: str | None = None
     causation: str | None = None
+    key: str | None = Field(None, min_length=1, max_length=200, description="Asking again with the same key gives the command "
+                                                                            "already asked for with it, and makes no other")
 
 
 class PreviewIn(BaseModel):
@@ -168,7 +170,7 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
 
     @app.get("/api/policies")
     async def policies(who: Reader) -> list[dict[str, Any]]:
-        return [p.model_dump(mode="json") for p in svc.policies.policies]
+        return [p.model_dump(mode="json") for p in svc.in_force()]
 
     @app.get("/api/setups", summary="What each site adds to this node")
     async def setups(who: Reader) -> list[dict[str, Any]]:
@@ -204,12 +206,13 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
         by = who.named(body.requested_by, "requested_by")
         return await call(lambda: svc.request(body.target, body.action, body.params, requested_by=by, requested_by_id=who.id,
                                               reason=body.reason, case_id=body.case_id, correlation=body.correlation,
-                                              causation=body.causation))
+                                              causation=body.causation, key=body.key))
 
     @app.get("/commands")
     async def commands(who: Reader, state: CommandState | None = None, target: str | None = None,
-                       owner: str | None = None, limit: int = Query(100, ge=1, le=1000)) -> list[dict[str, Any]]:
-        return await svc.shown(svc.commands(state, target, limit, owner))
+                       owner: str | None = None, key: str | None = None,
+                       limit: int = Query(100, ge=1, le=1000)) -> list[dict[str, Any]]:
+        return await svc.shown(svc.commands(state, target, limit, owner, key))
 
     @app.get("/commands/{command_id}")
     async def command(who: Reader, command_id: str) -> dict[str, Any]:
