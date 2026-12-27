@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import unicodedata
 from datetime import datetime, timedelta
 from fnmatch import fnmatchcase
 from typing import Any
@@ -61,9 +62,15 @@ class CommandError(ValueError):
     """A request that can't be done as asked: approving your own command, approving twice, a finished command."""
 
 
+def _one(name: str, other: str) -> bool:
+    """Whether two names are one person's. They can be typed, so capitals and spaces don't make two people of one."""
+    a, b = (" ".join(unicodedata.normalize("NFKC", n).casefold().split()) for n in (name, other))
+    return a == b
+
+
 def _same(name: str, name_id: str | None, other: str, other_id: str | None) -> bool:
     """Whether two actors are one person: the same name, or the same sign-in under a name since changed."""
-    return name == other or (name_id is not None and name_id == other_id)
+    return _one(name, other) or (name_id is not None and name_id == other_id)
 
 
 class HelmService:
@@ -260,7 +267,7 @@ class HelmService:
             args.append(target)
         if owner is not None:  # in the body only, so the limit is counted here
             rows = self.db.query(sql + " ORDER BY created DESC", args)
-            return [c for r in rows if (c := Command.model_validate(loads(r["body"]))).owner == owner][:limit]
+            return [c for r in rows if _one((c := Command.model_validate(loads(r["body"]))).owner, owner)][:limit]
         rows = self.db.query(sql + " ORDER BY created DESC LIMIT ?", [*args, limit])
         return [Command.model_validate(loads(r["body"])) for r in rows]
 
@@ -588,15 +595,15 @@ class HelmService:
             raise CommandError("a command is reassigned to a person")
         with self.db.transaction():
             cmd = self._pending(command_id)
-            if handover_id and cmd.owner == to and cmd.owners:
+            if handover_id and _one(cmd.owner, to) and cmd.owners:
                 return cmd  # the same handover again: its answer was lost
             if kind is ActorKind.PERSON and not _same(by, by_id, cmd.owner, cmd.owner_id):
                 raise CommandError(f"only its owner, {cmd.owner}, can reassign a command")
-            if owner is not None and owner != cmd.owner:
+            if owner is not None and not _one(owner, cmd.owner):
                 raise CommandError(f"command {command_id} is {cmd.owner}'s, not {owner}'s")
-            if to == cmd.owner:
+            if _one(to, cmd.owner):
                 raise CommandError(f"command {command_id} is {to}'s already")
-            if any(a.by == to for a in cmd.approvals):
+            if any(_one(a.by, to) for a in cmd.approvals):
                 raise CommandError(f"{to} approved this command, so it can't be theirs too")
             before, cmd.owner, cmd.owner_id = cmd.owner, to, None  # a sign-in's id isn't known until they sign in here
             cmd.owners.append(Owner(name=to, at=now()))
