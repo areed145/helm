@@ -22,7 +22,7 @@ from relay import new_id
 from .adapters import Adapter, AdapterError, NotKnown, build_adapter
 from .audit import AuditLog
 from .bus import Bus, Outbox
-from .catalog import Catalog, CatalogAction, CatalogError, LatticeThings, Need, Thing, ThingFinder
+from .catalog import Catalog, CatalogAction, CatalogError, LatticeTargets, Need, Target, TargetFinder
 from .config import Config
 from .confirm import EVERY, LOOK, clock_s, judge, right, same_clock, seen, when
 from .confirm import same as same_value
@@ -88,7 +88,7 @@ def _same(name: str, name_id: str | None, other: str, other_id: str | None) -> b
 
 class HelmService:
     def __init__(self, cfg: Config, db: Database, bus: Bus, adapters: dict[str, Adapter] | None = None,
-                 finder: SiteFinder | None = None, things: ThingFinder | None = None) -> None:
+                 finder: SiteFinder | None = None, targets: TargetFinder | None = None) -> None:
         self.file = self.cfg = cfg  # what the node's file says, and that with every site's setup added
         self.db = db
         self.bus = bus
@@ -102,7 +102,7 @@ class HelmService:
         names = LatticeNames(cfg.lattice) if cfg.lattice else None
         self.adapters: dict[str, Adapter] = adapters if adapters is not None else {
             name: build_adapter(name, raw, names) for name, raw in cfg.adapters.items()}
-        self.things = things or (LatticeThings(cfg.lattice) if cfg.lattice else None)
+        self.targets = targets or (LatticeTargets(cfg.lattice) if cfg.lattice else None)
         self.catalog = Catalog(cfg.catalog)
         for name, adapter in self.adapters.items():
             if taken := sorted(set(cfg.catalog) & set(getattr(adapter, "domains", ()))):
@@ -421,12 +421,12 @@ class HelmService:
             return str(e)
         return f"{action} is from the catalog, whose actions can only be previewed for now"
 
-    async def _thing(self, target: str) -> Thing:
-        if self.things is None:
+    async def _look_up(self, target: str) -> Target:
+        if self.targets is None:
             raise CatalogError("there is no lattice in the config to ask what it can do")
-        return await self.things.thing(target)
+        return await self.targets.look_up(target)
 
-    async def _unmet(self, action: str, found: CatalogAction, thing: Thing) -> list[str]:
+    async def _unmet(self, action: str, found: CatalogAction, thing: Target) -> list[str]:
         """The preconditions that don't hold now. One that can't be read doesn't."""
         async def lacks(need: Need) -> str | None:
             by = thing.gives(action.partition(".")[0], need.signal)
@@ -452,7 +452,7 @@ class HelmService:
         return {"allowed": False, "reasons": [*(await self.held(cmd)).reasons, why], "policy": None, "approvals_needed": None,
                 "own_approval": False, "adapter": None, "would": None, "expected": None, "call": None}
 
-    def _effect(self, policy: Policy | None, cmd: Command, found: CatalogAction, thing: Thing,
+    def _effect(self, policy: Policy | None, cmd: Command, found: CatalogAction, thing: Target,
                 adapters: dict[str, Any] | None) -> dict[str, Any] | None:
         """What should be seen: the policy's own witness, or else the catalog's signal, or else what the adapter expects."""
         want = found.confirm
@@ -465,11 +465,11 @@ class HelmService:
                             tolerance=policy.confirm.tolerance or want.tolerance)
         return expected.model_dump(mode="json") | {"entity": by, "signal": want.signal}
 
-    async def _foresee_catalog(self, cmd: Command, thing: Thing | None = None) -> dict[str, Any]:
+    async def _foresee_catalog(self, cmd: Command, thing: Target | None = None) -> dict[str, Any]:
         """A preview of a catalog action: what a preview says of its call, with what the catalog asks besides."""
         try:
             found = self.catalog.find(cmd.action)
-            thing = thing or await self._thing(cmd.target)
+            thing = thing or await self._look_up(cmd.target)
             call = self.catalog.call(cmd.action, thing)
         except CatalogError as e:
             return await self._not_for(cmd, str(e))
@@ -493,7 +493,7 @@ class HelmService:
         changes, and nothing goes in the audit log. ``CatalogError`` when Lattice can't say what the target is."""
         if not self.catalog.interfaces:
             return []
-        thing, site = await self._thing(target), await self._where(target)
+        thing, site = await self._look_up(target), await self._where(target)
         have = roles_at(roles if roles is not None else self.roles_of(by), site)
         person = bool(by.strip()) and ActorKind.of(by) is ActorKind.PERSON
 
@@ -510,7 +510,7 @@ class HelmService:
             one(f"{name}.{verb}", verb, act) for name, spec in self.catalog.interfaces.items() if name in thing.interfaces
             for verb, act in spec.actions.items())))
 
-    async def _ask_catalog(self, cmd: Command, act: CatalogAction, thing: Thing) -> dict[str, Any]:
+    async def _ask_catalog(self, cmd: Command, act: CatalogAction, thing: Target) -> dict[str, Any]:
         """As ``_ask``, for a catalog action that takes values: what is in its way whatever they are, and what they may be."""
         try:
             cmd = cmd.model_copy(update={"call": self.catalog.call(cmd.action, thing)})

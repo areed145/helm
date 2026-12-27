@@ -14,7 +14,7 @@ from fastmcp import Client
 
 from helm.app import create_app
 from helm.bus import MemoryBus
-from helm.catalog import CatalogError, LatticeThings, Thing
+from helm.catalog import CatalogError, LatticeTargets, Target
 from helm.cli import main
 from helm.config import Config
 from helm.db import Database
@@ -29,19 +29,19 @@ VALVE = {"label": "Can be opened in part", "actions": {"set_position": {
     "confirm": {"signal": "position", "param": "percent", "tolerance": 2}, "calls": [{"action": "choke.set"}]}}}
 
 
-def one(target: str, interface: str, signal: str, by: str | None = None, **attributes: Any) -> Thing:
-    return Thing(id=target, name=target.removeprefix("lt-"), interfaces=[interface], attributes=attributes,
+def one(target: str, interface: str, signal: str, by: str | None = None, **attributes: Any) -> Target:
+    return Target(id=target, name=target.removeprefix("lt-"), interfaces=[interface], attributes=attributes,
                  signals={interface: {signal: [{"id": by or target}]}})
 
 
-class Things:
+class Targets:
     def __init__(self) -> None:
         self.all = {t.id: t for t in [
             one("lt-door", "lockable", "locked", domain="lock"), one("lt-porch", "switchable", "power", domain="light"),
             one("lt-plug", "switchable", "power", domain="switch"), one("lt-siren", "switchable", "power", domain="siren"),
-            one("lt-well", "adjustable", "position", by="lt-well-position"), Thing(id="lt-shed", name="Shed")]}
+            one("lt-well", "adjustable", "position", by="lt-well-position"), Target(id="lt-shed", name="Shed")]}
 
-    async def thing(self, target: str) -> Thing:
+    async def look_up(self, target: str) -> Target:
         if target not in self.all:
             raise CatalogError(f"Lattice doesn't know {target}")
         return self.all[target]
@@ -57,7 +57,7 @@ def node(**over: Any) -> HelmService:
     raw["catalog"]["adjustable"] = VALVE
     bus = MemoryBus("helm", "lake")
     bus.last = {"lt-door": says("unlocked")}
-    return HelmService(Config.model_validate(raw | over), Database("memory"), bus, things=Things())
+    return HelmService(Config.model_validate(raw | over), Database("memory"), bus, targets=Targets())
 
 
 def last(svc: HelmService) -> dict[str, list[dict[str, Any]]]:
@@ -133,7 +133,7 @@ async def test_one_waiting_from_before_the_catalog_is_not_carried_out_either() -
     before = node(catalog={}, policies=[{"name": "all", "approvals": 1}])
     cmd = await before.request("lt-door", "lockable.lock", requested_by="bea")
     assert cmd.state is CommandState.PENDING
-    svc = HelmService(node().file, before.db, before.bus, things=Things())
+    svc = HelmService(node().file, before.db, before.bus, targets=Targets())
     got = await svc.approve(cmd.id, "adam")
     assert got.state is CommandState.BLOCKED and logged(svc) == []
 
@@ -244,7 +244,7 @@ async def test_what_must_be_so_first_is_read_from_the_reading_that_gives_it() ->
     assert (await svc.catalog_for("lt-well"))[0]["allowed"]
     last(svc)["lt-well-position"] = says("12")
     assert (await svc.catalog_for("lt-well"))[0]["reasons"] == ["adjustable.set_position needs position to be 0, and it is 12"]
-    svc.things.all["lt-well"].signals["adjustable"]["position"].append({"id": "lt-other"})  # type: ignore[union-attr]
+    svc.targets.all["lt-well"].signals["adjustable"]["position"].append({"id": "lt-other"})  # type: ignore[union-attr]
     assert "Lattice has no one thing that gives it" in (await svc.catalog_for("lt-well"))[0]["reasons"][0]
 
 
@@ -313,13 +313,13 @@ async def test_lattice_is_asked_each_time_and_a_merged_id_is_refused() -> None:
             return httpx.Response(404)
         if r.url.path.endswith("/lt-broken"):
             return httpx.Response(500)
-        return httpx.Response(200, json=Things().all["lt-door"].model_dump() | {"kind": "entity", "class": "reading"})
+        return httpx.Response(200, json=Targets().all["lt-door"].model_dump() | {"kind": "entity", "class": "reading"})
 
-    things = LatticeThings(LatticeConfig(url="http://lattice", namespace="home"), httpx.MockTransport(answer))
-    assert (await things.thing("lt-door")).gives("lockable", "locked") == "lt-door"
+    targets = LatticeTargets(LatticeConfig(url="http://lattice", namespace="home"), httpx.MockTransport(answer))
+    assert (await targets.look_up("lt-door")).gives("lockable", "locked") == "lt-door"
     for target, why in [("lt-gone", "doesn't know"), ("lt-broken", "did not answer"), ("lt-old", "is lt-door in Lattice now")]:
         with pytest.raises(CatalogError, match=why):
-            await things.thing(target)
+            await targets.look_up(target)
 
 
 def having(**action: Any) -> dict[str, Any]:

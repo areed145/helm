@@ -156,7 +156,7 @@ class CatalogInterface(Model):
     actions: dict[str, CatalogAction] = Field(min_length=1)
 
 
-class Thing(BaseModel):
+class Target(BaseModel):
     """What Lattice says of a target that the catalog goes by."""
 
     id: str
@@ -171,8 +171,8 @@ class Thing(BaseModel):
         return str(by[0]["id"]) if len(by) == 1 else None
 
 
-class ThingFinder(Protocol):
-    async def thing(self, target: str) -> Thing:
+class TargetFinder(Protocol):
+    async def look_up(self, target: str) -> Target:
         """What a target is now. Raise ``CatalogError`` saying why when that isn't known for sure."""
         ...
 
@@ -181,14 +181,14 @@ class CatalogError(Exception):
     """Why the catalog has no such action for a target."""
 
 
-class LatticeThings:
+class LatticeTargets:
     """Asks Lattice each time: what a thing is can change, so nothing is cached."""
 
     def __init__(self, cfg: LatticeConfig, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self.cfg = cfg
         self.transport = transport
 
-    async def thing(self, target: str) -> Thing:
+    async def look_up(self, target: str) -> Target:
         headers = {"Authorization": f"Bearer {self.cfg.token}"} if self.cfg.token else {}
         url = f"{self.cfg.url.rstrip('/')}/api/ns/{self.cfg.namespace}/entities/{quote(target, safe='')}"
         try:
@@ -197,7 +197,7 @@ class LatticeThings:
             if r.status_code == 404:
                 raise CatalogError(f"Lattice doesn't know {target}")
             r.raise_for_status()
-            got = Thing.model_validate(r.json())
+            got = Target.model_validate(r.json())
         except (httpx.HTTPError, ValueError) as e:
             raise CatalogError(f"can't tell what {target} can do: Lattice did not answer ({type(e).__name__})") from e
         if got.id != target:  # merged: a policy that names the id it has now would not have been asked
@@ -220,7 +220,7 @@ class Catalog:
             raise CatalogError(f"{name} has no action {verb!r}: it has {' and '.join(actions)}")
         return actions[verb]
 
-    def call(self, action: str, thing: Thing) -> str:
+    def call(self, action: str, thing: Target) -> str:
         """The adapter's action that carries this one out on a thing."""
         name = action.partition(".")[0]
         found, who = self.find(action), thing.name or thing.id
