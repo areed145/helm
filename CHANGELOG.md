@@ -7,6 +7,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A site's setup says which project the site is part of (areed145/relay#452): `namespace`, the Lattice namespace with its things, and
+  `place`, what the site itself is there. Helm finds a target in whichever namespace has it, and refuses one that two have. The config
+  file's policies and routes are for the node's own project only, so what a house allows is never allowed at an oilfield beside it.
+- An event about a command says which `site` its target is at, when Helm knows. Relay's subject names only where Helm runs.
 - A [catalog](docs/explanation/catalog.md) of actions by Lattice interface (areed145/relay#81): `lockable.lock` or `switchable.turn_on`, with
   typed values, what must be so first, what shows that it worked and the adapter's action that carries it out. `GET /api/catalog`, the MCP
   tool `catalog` and `helm catalog` list them, for one target too, and `POST /commands/preview` takes them. An action an interface doesn't

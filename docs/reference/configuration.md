@@ -35,7 +35,7 @@ lattice:                                 # asked which site a target is at, by t
                                          # homeassistant adapter with a site, which entity a target is.
                                          # Rules and roles for one site need it too, so a node with a site's setup does
   url: "http://lattice:8095"
-  namespace: home
+  namespace: home                        # the node's own project; a site's setup can name another
   scheme: ha_site                        # the identifier that names a site entity with Relay's site name (default: site)
   hierarchy: location                    # leads up to the site, and says what is part of equipment on hold for work (default: the ontology's own)
   token: "${LATTICE_TOKEN}"
