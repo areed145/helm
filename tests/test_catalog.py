@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from io import StringIO
 from pathlib import Path
 from typing import Any
 
@@ -13,12 +15,14 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 from fastmcp import Client
+from rich.console import Console
 
 from helm.app import create_app
 from helm.bus import MemoryBus
 from helm.catalog import Catalog, CatalogError, CatalogParam, LatticeTargets, Target
 from helm.cli import main
 from helm.config import Config
+from helm.console import command_view
 from helm.db import Database
 from helm.mcp_server import build_server
 from helm.models import CommandState, ConfirmState
@@ -152,6 +156,36 @@ async def test_what_the_catalog_refuses_never_runs(target: str, action: str, par
     assert cmd.state is CommandState.BLOCKED and any(why in r for r in cmd.reasons) and logged(svc) == []
 
 
+@pytest.mark.parametrize(("target", "action", "params", "state", "why"), [
+    ("lt-door", "lockable.lock", {}, "jammed", "it is jammed"),
+    ("lt-door", "lockable.lock", {"code": 1}, "locked", "it takes no code"),
+])
+async def test_nobody_is_asked_to_approve_what_can_not_run(target: str, action: str, params: dict[str, Any], state: str,
+                                                          why: str) -> None:
+    svc = node()  # locks take an approval
+    last(svc)["lt-door"] = says(state)
+    cmd = await svc.request(target, action, params, requested_by="bea")
+    assert cmd.state is CommandState.BLOCKED and any(why in r for r in cmd.reasons)
+
+
+async def test_the_rate_holds_for_several_at_once() -> None:
+    """Each used to count before the others had started, while it waited for Lattice (found in review)."""
+    lights = {"name": "lights", "match": {"action": "light.*"}, "max_per_hour": 1}
+    locks = {"name": "locks", "match": {"action": "lock.*"}, "approvals": 1, "max_per_hour": 1}
+    svc = node(policies=[lights, locks])
+    quick = svc.targets.look_up  # type: ignore[union-attr]
+
+    async def slow(target: str) -> Target:
+        await asyncio.sleep(0.02)
+        return await quick(target)
+
+    svc.targets.look_up = slow  # type: ignore[union-attr, method-assign]
+    await asyncio.gather(*(svc.request("lt-porch", "switchable.turn_on", requested_by="bea") for _ in range(4)))
+    waiting = [await svc.request("lt-door", "lockable.lock", requested_by="bea") for _ in range(3)]
+    await asyncio.gather(*(svc.approve(c.id, "adam") for c in waiting))
+    assert [c["action"] for c in logged(svc)] == ["light.turn_on", "lock.lock"]
+
+
 async def test_a_jammed_lock_is_not_locked() -> None:
     svc = node(policies=[{"name": "all"}])
     last(svc)["lt-door"] = says("jammed")
@@ -258,6 +292,72 @@ async def test_buttons_come_from_the_catalog_and_each_thing_is_listed_once() -> 
     assert all("would" not in a and "adapter" not in a for a in await svc.actions("lt-porch"))
 
 
+WARM = {"label": "Can be set to a temperature", "actions": {"set": {
+    "params": {"temperature": {"type": "number", "min": 40, "max": 95}}, "confirm": {"signal": "power", "param": "temperature"},
+    "calls": [{"action": "climate.set_temperature"}]}}}
+
+
+def warm(mode: str, **has: Any) -> HelmService:
+    def home(r: httpx.Request) -> httpx.Response:
+        if r.url.path == "/api/config":
+            return httpx.Response(200, json={"unit_system": {"temperature": "°F"}})
+        says = {"min_temp": 60, "max_temp": 80, "target_temp_step": 1} | has
+        return httpx.Response(200, json={"state": mode, "attributes": says})
+
+    svc = node(catalog={"warmable": WARM}, adapters={"house": {
+        "type": "homeassistant", "url": "http://ha", "token": "t", "entities": {"lt-hall": "climate.hall"}}},
+        policies=[{"name": "heat", "match": {"action": "climate.*"}, "limits": {"temperature": {"max": 75, "required": True}}}])
+    svc.adapters["house"].transport = httpx.MockTransport(home)  # type: ignore[attr-defined]
+    svc.targets.all |= {t: one(t, "warmable", "power") for t in ("lt-hall", "lt-oven")}  # type: ignore[union-attr]
+    return svc
+
+
+async def test_a_form_shows_what_the_equipment_takes_now() -> None:
+    [a] = await warm("heat", temperature=68).actions("lt-hall")
+    [p] = a["params"]
+    assert a["action"] == "warmable.set" and a["allowed"]
+    assert (p["min"], p["max"], p["now"], p["step"], p["unit"]) == (60, 75, 68, 1, "°F")
+    [a] = await warm("off").actions("lt-hall")
+    assert not a["allowed"] and a["reasons"] == ["it is off, so it has no temperature to set"]
+    [a] = await warm("heat_cool", target_temp_low=65, target_temp_high=72).actions("lt-hall")
+    assert a["reasons"] == ["it takes target_temp_low and target_temp_high as it is now"]
+    assert await warm("heat", temperature=68).actions("lt-oven") == []  # nothing that Home Assistant knows
+
+
+async def test_what_the_adapter_expects_of_attributes_is_kept() -> None:
+    got = await warm("heat", temperature=68).preview("lt-hall", "warmable.set", {"temperature": 70})
+    assert got["allowed"] and got["expected"]["attributes"] == {"temperature": 70}
+
+
+async def test_without_lattice_there_is_no_button_for_what_needs_something_first() -> None:
+    svc = node(adapters={"house": {"type": "homeassistant", "url": "http://ha", "token": "t",
+                                   "entities": {"lt-door": "lock.front"}}},
+               policies=[{"name": "locks", "match": {"action": "lock.*"}}])
+    svc.targets.all.clear()  # type: ignore[union-attr]
+    got = await svc.actions("lt-door")
+    assert [(a["action"], a["allowed"], a["reasons"]) for a in got] == [
+        (f"lock.{v}", False, ["Lattice doesn't know lt-door"]) for v in ("lock", "unlock")]
+
+
+async def test_what_was_not_seen_is_named_by_its_signal() -> None:
+    svc = node(policies=[CHOKES | {"confirm": {"within": "1s"}}])
+    last(svc)["lt-well-position"] = says("10")
+    cmd = await svc.request("lt-well", "adjustable.set_position", {"percent": 40}, requested_by="bea")
+    await svc.confirm(datetime.now(UTC) + timedelta(minutes=1))
+    done = svc.get(cmd.id).confirmation
+    assert done and done.why == "position is 10, not 40, give or take 2"
+
+
+async def test_whoever_approves_sees_the_call() -> None:
+    svc = node()
+    cmd = await svc.request("lt-door", "lockable.lock", requested_by="bea")
+    [row] = await svc.shown([cmd])
+    assert row["call"] == "lock.lock"
+    screen = Console(width=100, file=StringIO())
+    screen.print(command_view(row | {"audit": []}))
+    assert "calls" in (text := screen.file.getvalue()) and "lock.lock" in text  # type: ignore[attr-defined]
+
+
 async def test_a_form_is_asked_for_what_is_needed_only() -> None:
     svc = node(policies=[CHOKES | {"limits": {"percent": {}, "fast": {}}}])
     [a] = await svc.actions("lt-well")
@@ -270,7 +370,7 @@ async def test_a_form_is_asked_for_what_is_needed_only() -> None:
 
 
 async def test_one_waiting_from_before_the_catalog_is_not_carried_out_either() -> None:
-    before = node(catalog={}, policies=[{"name": "all", "approvals": 1}])
+    before = node(catalog={})  # with the same policies, so only the catalog stands in its way
     cmd = await before.request("lt-door", "lockable.lock", requested_by="bea")
     assert cmd.state is CommandState.PENDING
     svc = HelmService(node().file, before.db, before.bus, targets=Targets())

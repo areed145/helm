@@ -161,7 +161,7 @@ def judge(c: Confirmation, value: dict[str, Any] | None, heard: bool, at: dateti
     if good and c.already and quality == "good" and (not newer or (again and out.ahead_s is None)):
         out.state, out.at, out.why = ConfirmState.CONFIRMED, at, "it was already so"
         return out
-    name, says = want.ref or want.component, words(shown(value, want)) if value else ""
+    name, says = want.ref or want.component or want.signal, words(shown(value, want)) if value else ""
     out.state, out.at = ConfirmState.UNCONFIRMED, at
     if not heard:
         out.why = "Relay did not answer"

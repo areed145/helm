@@ -29,13 +29,14 @@ Lattice says which interfaces a thing has, and which reading gives each signal. 
 | Key | Says |
 |---|---|
 | `params` | The values it takes, sent to the adapter under the same names. `type` is `number`, `integer`, `text` or `boolean`; `min`, `max`, `allowed`, `unit` and `label` are optional. A value is required unless `required: false` |
-| `needs` | What has to be so first: a `signal`, and the values it may have. It is read from Relay |
-| `confirm` | What shows that it worked: a `signal` at a `value`, or at what a `param` was given, give or take `tolerance`. Leave it out to go by what the adapter expects, as for a thermostat, whose temperature is an attribute and no signal |
+| `needs` | What has to be so first: a `signal`, and the values it may have. It is read from Relay. It binds only this name: `lock.lock`, asked for in the adapter's words, is checked by its policy alone |
+| `confirm` | What shows that it worked: a `signal` at a `value`, or at what a `param` was given, give or take `tolerance`. Without it, Helm goes by what the adapter expects, and so it does for a thermostat, whose temperature is an attribute and no signal |
 | `calls` | The adapter's action that carries it out. The first whose `where` fits the thing's attributes in Lattice is taken |
 
 ## What is checked
 
-A preview, a request and the moment just before the command runs all check the same:
+A preview and a request check all of this. The moment just before the command runs it is checked again, apart from the dry run, which is the
+adapter's own to repeat:
 
 1. **The action is there.** `lockable.open` is refused with what `lockable` does have.
 2. **It is for this thing.** The target has the interface in Lattice now, and one of the calls fits it.
@@ -51,7 +52,8 @@ whoever asked has to ask again.
 The rate limit counts both names as one: `light.turn_on` and `switchable.turn_on` on the same light share it.
 
 [`GET /actions`](../reference/api.md), which Conn's buttons come from, lists a thing's actions by their catalog name when they have one, with the values
-they can't do without. An action that needs a free text is left out there.
+they can't do without, each within what the catalog, the policy and the equipment all allow. An action that needs a free text is left out there.
+While Lattice is away it lists the adapter's own, and one whose catalog action `needs` something is refused there.
 
 A policy's own `confirm` with a `component` goes before the catalog's, and `confirm: false` still means that nothing is looked for.
 

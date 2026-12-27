@@ -278,6 +278,8 @@ def command_view(c: Row) -> RenderableType:
         who = h["by"] + (", who is working on it" if h.get("for_work") else "")
         out.append(Text(f"on hold by {who} ({what})" + (f": {h['reason']}" if h["reason"] else ""), style=WARN))
     about: list[tuple[str, RenderableType]] = [("target", str(c["target"]))]
+    if c.get("call"):  # what its adapter gets, for an action from the catalog
+        about.insert(0, ("calls", str(c["call"])))
     if c.get("acts_on"):  # what the adapter found the target to be, such as a Home Assistant entity
         about.insert(0, ("acts on", str(c["acts_on"])))
     out += [Text(""), grid(*about)]

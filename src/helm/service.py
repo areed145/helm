@@ -379,12 +379,11 @@ class HelmService:
             return None, reasons
         reasons += await self.policies.checks(policy, cmd, at, limited)
         if policy.max_per_hour is not None:  # by when each started: one can wait for its approval longer than an hour
-            names = self.catalog.alike(cmd.call or cmd.action)  # the same thing done by another name counts too
-            row = self.db.one("SELECT COUNT(*) AS n FROM helm_commands c JOIN helm_audit a ON a.command_id = c.id "
-                              f"WHERE c.target = ? AND c.action IN ({', '.join('?' * len(names))}) "
-                              "AND a.event = 'started' AND a.at >= ?",
-                              (cmd.target, *names, iso(at - timedelta(hours=1))))
-            if row and int(row["n"]) >= policy.max_per_hour:
+            rows = self.db.query("SELECT c.body FROM helm_commands c JOIN helm_audit a ON a.command_id = c.id "
+                                 "WHERE c.target = ? AND a.event = 'started' AND a.at >= ?",
+                                 (cmd.target, iso(at - timedelta(hours=1))))
+            ran = [c.call or c.action for c in (Command.model_validate(loads(r["body"])) for r in rows)]
+            if ran.count(cmd.call or cmd.action) >= policy.max_per_hour:  # the same thing done by another name counts too
                 reasons.append(f"more than {policy.max_per_hour} per hour on {cmd.target}")
         return policy, reasons
 
@@ -496,7 +495,7 @@ class HelmService:
         if want is None or policy is None or not policy.confirm or policy.confirm.component:
             return adapters
         by = thing.gives(cmd.action.partition(".")[0], want.signal)
-        if by is None:
+        if by is None or (adapters and adapters.attributes is not None):  # a signal is a value, and that is none
             return adapters
         # on the target itself, the adapter knows which of its values is meant
         ref = adapters.ref if adapters and by == cmd.target else None
@@ -589,27 +588,24 @@ class HelmService:
         site = await self._where(target)
         have = roles_at(roles if roles is not None else self.roles_of(by), site)
         person = bool(by.strip()) and ActorKind.of(by) is ActorKind.PERSON
-        out, named = [], set()
+        offered: dict[str, dict[str, Offer]] = {}  # adapter -> what it offers; one that doesn't know the target isn't here
+        for name, adapter in self.adapters.items():
+            with contextlib.suppress(AdapterError):
+                found = await adapter.offers(target) if hasattr(adapter, "offers") else []
+                offered[name] = {o.action: o for o in (o if isinstance(o, Offer) else Offer(action=o) for o in found)}
+        out, named, unsaid = [], set(), ""
         try:
             listed = await self._from_catalog(target, by, roles)
-        except CatalogError as e:  # what its adapter offers can still be asked for
-            log.warning("the catalog has nothing for %s: %s", target, e)
-            listed = []
+        except CatalogError as e:
+            listed, unsaid = [], str(e)
         for a in listed:
-            if a["policy"] is None or a["adapter"] is None:
+            if a["policy"] is None or a["adapter"] not in offered:
                 continue
-            needed = [p | ({"allowed": [True, False]} if p["type"] == "boolean" and p["allowed"] is None else {})
-                      for p in a["params"] if p["required"]]
-            if any(p["type"] == "text" and p["allowed"] is None for p in needed):
-                continue  # a form asks for a number or a choice
-            named.add(a["call"])
-            out.append({k: v for k, v in a.items() if k not in ("would", "adapter", "call")} | {"params": needed})
-        for name, adapter in self.adapters.items():
-            try:
-                found = await adapter.offers(target) if hasattr(adapter, "offers") else []
-            except AdapterError:  # not a thing this adapter can act on
-                continue
-            for offer in (o if isinstance(o, Offer) else Offer(action=o) for o in found):
+            if (row := self._as_offered(a, offered[a["adapter"]].get(a["call"]))) is not None:
+                named.add(a["call"])
+                out.append(row)
+        for name, offers in offered.items():
+            for offer in offers.values():
                 if offer.action in named:
                     continue
                 cmd = self._new(target, offer.action, None, "api", "", None, None, site=site)
@@ -619,10 +615,42 @@ class HelmService:
                     continue
                 seen = await self._foresee(cmd) if not offer.params and offer.why_not is None else await self._ask(cmd, offer)
                 seen["own_approval"] = seen["own_approval"] and person and bool(policy and have & set(policy.approvers))
+                if unsaid and self.catalog.needs(offer.action):  # no button for it just when what it needs can't be known
+                    seen |= {"allowed": False, "reasons": [*seen["reasons"], unsaid]}
                 # what would be sent, and through what, is the preview's to say: it names addresses inside the house
                 said = {k: v for k, v in seen.items() if k not in ("would", "adapter")}
                 out.append({"action": offer.action, "params": []} | said)
         return out
+
+    @staticmethod
+    def _as_offered(a: dict[str, Any], offer: Offer | None) -> dict[str, Any] | None:
+        """A catalog action for a form: the values it can't do without, as the equipment takes them now if its adapter says so.
+        None when a form can't ask for them."""
+        params = []
+        for p in a["params"]:
+            if p["required"]:
+                if p["allowed"] is None and p["type"] == "text":
+                    return None  # a form asks for a number or a choice
+                params.append(p | ({"allowed": [True, False]} if p["allowed"] is None and p["type"] == "boolean" else {}))
+        reasons = list(a["reasons"])
+        if offer and offer.why_not is not None:
+            reasons.append(offer.why_not)
+        elif offer and offer.params:
+            takes = {p.name: p for p in offer.params}
+            if takes.keys() != {p["name"] for p in params}:
+                reasons.append(f"it takes {' and '.join(takes)} as it is now")
+            for p in params:
+                if (has := takes.get(p["name"])) is None:
+                    continue
+                lows, highs = [x for x in (p["min"], has.min) if x is not None], [x for x in (p["max"], has.max) if x is not None]
+                p |= {"min": max(lows, default=None), "max": min(highs, default=None), "now": has.now, "step": has.step,
+                      "unit": p["unit"] or has.unit}
+                if p["allowed"] is not None:
+                    p["allowed"] = [v for v in p["allowed"] if not Limit(min=has.min, max=has.max).wrong(p["name"], v)]
+                if p["allowed"] == [] or (lows and highs and max(lows) > min(highs)):
+                    reasons.append(f"the equipment takes no {p['name']} that is allowed")
+        said = {k: v for k, v in a.items() if k not in ("would", "adapter", "call")}
+        return said | {"params": params, "allowed": not reasons, "reasons": list(dict.fromkeys(reasons))}
 
     def _asked(self, requested_by: str, key: str) -> Command | None:
         """The command someone asked for with a key, if they did."""
@@ -832,8 +860,9 @@ class HelmService:
         site = await self._where(cmd.target)
         moved = cmd.site is not None and site != cmd.site and self._by_site
         cmd.site = cmd.site or site  # it had none to go by if no rule was for one site when it was asked for
+        still = await self._still(cmd)  # first: nothing may wait between the count for the rate and the start of the command
         policy, reasons = await self._evaluate(cmd, now(), held)
-        reasons += await self._still(cmd)
+        reasons += still
         if policy and policy.name != cmd.policy and (policy.match.site or self._asks(policy, cmd)):
             # a yes under other rules isn't one under these, nor is one from another site's people
             reasons.append(f"it goes by policy {policy.name} now, not {cmd.policy}, so ask again")

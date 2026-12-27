@@ -237,10 +237,10 @@ class Catalog:
             raise CatalogError(f"{name} has no action {verb!r}: it has {' and '.join(actions)}")
         return actions[verb]
 
-    def alike(self, call: str) -> list[str]:
-        """Every name that one of the adapter's actions can be asked for by."""
-        return [call, *(f"{name}.{verb}" for name, spec in self.interfaces.items() for verb, act in spec.actions.items()
-                        if any(c.action == call for c in act.calls))]
+    def needs(self, call: str) -> bool:
+        """Whether something has to be so before one of the adapter's actions, when it is asked for by a name from here."""
+        return any(act.needs and any(c.action == call for c in act.calls)
+                   for spec in self.interfaces.values() for act in spec.actions.values())
 
     def call(self, action: str, thing: Target) -> str:
         """The adapter's action that carries this one out on a thing."""
