@@ -45,6 +45,12 @@ CREATE INDEX IF NOT EXISTS helm_commands_state ON helm_commands (state, created)
 CREATE TABLE IF NOT EXISTS helm_unconfirmed (
   command_id TEXT PRIMARY KEY,
   succeeded  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS helm_command_keys (
+  requested_by TEXT NOT NULL,
+  key          TEXT NOT NULL,
+  command_id   TEXT NOT NULL,
+  PRIMARY KEY (requested_by, key)
 )
 """
 
@@ -379,13 +385,29 @@ class HelmService:
                 out.append({"action": offer.action, "params": []} | said)
         return out
 
+    def _asked(self, requested_by: str, key: str) -> Command | None:
+        """The command someone asked for with a key, if they did."""
+        r = self.db.one("SELECT command_id FROM helm_command_keys WHERE requested_by = ? AND key = ?", (requested_by, key))
+        return self.get(r["command_id"]) if r else None
+
+    @staticmethod
+    def _again(cmd: Command, target: str, action: str, params: dict[str, Any] | None) -> Command:
+        if (cmd.target, cmd.action, cmd.params) != (target, action, dict(params or {})):
+            raise CommandError(f"that key was used for another command, {cmd.action} on {cmd.target} ({cmd.id})")
+        return cmd
+
     async def request(self, target: str, action: str, params: dict[str, Any] | None = None, *, requested_by: str,
                       reason: str = "", case_id: str | None = None, correlation: str | None = None,
-                      causation: str | None = None, requested_by_id: str | None = None) -> Command:
+                      causation: str | None = None, requested_by_id: str | None = None, key: str | None = None) -> Command:
         """Ask for a command. It runs at once if its policy needs no approvals, else waits as ``pending``.
+
+        ``key`` makes asking again safe: whoever asks a second time with the same one gets the command they have, whatever
+        became of it, and no other is made.
 
         ``causation`` is the id of the message that directly caused the request (say, the Dispatch event a step
         acted on); a person's own request has none."""
+        if key and (had := self._asked(requested_by, key)):
+            return self._again(had, target, action, params)
         cmd = self._new(target, action, params, requested_by, reason, case_id, correlation, requested_by_id,
                         await self._where(target))
         at = cmd.created
@@ -408,6 +430,12 @@ class HelmService:
         if cmd.correlation is None:
             cmd.correlation = first
         with self.db.transaction():
+            if key and not self.db.execute(  # the first of two asked at once is the one
+                "INSERT INTO helm_command_keys (requested_by, key, command_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+                (requested_by, key, cmd.id)):
+                first_one = self._asked(requested_by, key)
+                assert first_one is not None
+                return self._again(first_one, target, action, params)
             cmd.state = CommandState.BLOCKED if reasons else CommandState.PENDING
             cmd.reasons = reasons
             self._save(cmd, new=True)
