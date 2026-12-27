@@ -270,6 +270,26 @@ async def test_commands_follow_the_correlation_rule(svc: HelmService) -> None:
     assert [e.correlation for e in rest] == [first.id] * 2 and c.correlation == "corr_A"
 
 
+async def test_asking_again_with_a_key_makes_no_second_command(svc: HelmService) -> None:
+    """Whoever lost the answer has to ask again, and mustn't switch something twice (areed145/relay#225)."""
+    asked: dict[str, Any] = {"params": {"brightness_pct": 40}, "requested_by": "service:dispatch", "key": "task_1"}
+    first, second = await asyncio.gather(*(svc.request("ent_PORCH", "light.turn_on", **asked) for _ in range(2)))
+    again = await svc.request("ent_PORCH", "light.turn_on", **asked)
+    assert first.id == second.id == again.id and again.state is CommandState.SUCCEEDED and len(calls(svc)) == 1
+    with pytest.raises(CommandError, match="used for another command, light.turn_on on ent_PORCH"):
+        await svc.request("ent_PORCH", "light.turn_off", requested_by="service:dispatch", key="task_1")
+    other = await svc.request("ent_PORCH", "light.turn_on", **asked | {"requested_by": "seer"})  # a key is its asker's own
+    assert other.id != first.id
+    assert first.key == "task_1"
+    assert {c.id for c in svc.commands(key="task_1")} == {first.id, other.id} and svc.commands(key="task_9") == []
+
+
+async def test_a_blocked_command_isnt_tried_again_under_its_key(svc: HelmService) -> None:
+    c = await svc.request("ent_PORCH", "valve.open", requested_by="service:dispatch", key="task_2")
+    assert c.state is CommandState.BLOCKED
+    assert (await svc.request("ent_PORCH", "valve.open", requested_by="service:dispatch", key="task_2")).id == c.id
+
+
 async def test_the_hourly_limit_counts_from_when_a_command_ran(monkeypatch: pytest.MonkeyPatch) -> None:
     policy = {"name": "starts", "match": {"action": "pump.*"}, "approvals": 1, "approvers": ["owners"], "max_per_hour": 1}
     svc = HelmService(config(policies=[policy]), Database("memory"), MemoryBus("helm", "lake"))
