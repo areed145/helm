@@ -63,6 +63,9 @@ class Setup(Model):
         pattern=r"^[^=\s]+=\S.*$",
         description="What the site itself is in Lattice, as scheme=value; `lattice.scheme` with the site's name when left out",
     )
+    hierarchy: str | None = Field(
+        None, min_length=1, description="The hierarchy of that namespace that leads up to the site; needed when it has several"
+    )
     exercise: bool = Field(False, description="The project isn't real: its routes may name only adapters marked for exercises")
     policies: list[Policy] = Field(default_factory=list)
     routes: list[Route] = Field(default_factory=list)
@@ -130,6 +133,19 @@ def _apart(file: Config, site: str, setup: Setup, real: dict[str | None, str]) -
             )
 
 
+def _one_way_up(file: Config, setups: dict[str, Setup]) -> None:
+    """Refuse a hierarchy that says something else than another one for the same namespace."""
+    ways: dict[str, tuple[str, str]] = {}
+    for site, s in setups.items():
+        if s.hierarchy is None:
+            continue
+        if s.namespace in (None, file.lattice.namespace if file.lattice else None):
+            raise SetupError(f"{site} is in this node's own project, whose hierarchy is lattice.hierarchy in the config file")
+        first, other = ways.setdefault(str(s.namespace), (s.hierarchy, site))
+        if first != s.hierarchy:
+            raise SetupError(f"{site}'s setup goes up {s.namespace} by {s.hierarchy}, and {other}'s by {first}")
+
+
 def merge(file: Config, setups: dict[str, Setup], adapters: list[str], apart: frozenset[str] = frozenset()) -> Config:
     """The file's configuration with each site's setup after it, or ``SetupError`` naming what doesn't fit. The file's rules
     aren't about the sites ``apart``: those are in other projects."""
@@ -137,6 +153,7 @@ def merge(file: Config, setups: dict[str, Setup], adapters: list[str], apart: fr
     policies = [p.model_copy(update={"match": p.match.apart_from(apart)}) for p in file.policies]
     routes = [r.model_copy(update={"match": r.match.apart_from(apart)}) for r in file.routes]
     roles = {p: list(r) for p, r in file.roles.items()}
+    _one_way_up(file, setups)
     real = {s.namespace: site for site, s in setups.items() if not s.exercise}
     for site, s in setups.items():
         if s.exercise:

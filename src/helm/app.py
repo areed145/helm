@@ -186,7 +186,8 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
         """The site's policies, routes and roles, in place of the ones it had, without a restart. They come after what
         is here already, so they can't loosen it. The same setup again changes nothing; ``dry_run`` only checks it."""
         try:
-            return svc.set_up(site, body, who.named(by, "by"), dry_run=dry_run).model_dump(mode="json")
+            plan = svc.set_up(site, body, who.named(by, "by"), dry_run=dry_run)
+            return plan.model_dump(mode="json") | {"warnings": plan.warnings + await svc.unplaced(site, body)}
         except SetupError as e:
             raise HTTPException(409, str(e)) from e
         except ValueError as e:

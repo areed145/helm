@@ -203,6 +203,7 @@ class HelmService:
                                 if (ns := r["body"].get("namespace")) and ns != self.projects.own}
         self.projects.places = {str(r["site"]): str(p) for r in rows if (p := r["body"].get("place"))}
         sound, left = self._sound(rows)
+        self.projects.hierarchies = {str(s.namespace): s.hierarchy for s in sound.values() if s.hierarchy}
         run = self._run_by(sound)
         self.cfg, self.policies, self.left_out, self._read = run.cfg, run.policies, left, rows
         for site, why in left.items():
@@ -252,6 +253,21 @@ class HelmService:
                 self._setup_event("changed", site, by, setup)
         self._catch_up()
         return plan
+
+    async def unplaced(self, site: str, setup: Setup) -> list[str]:
+        """What Lattice would answer that leaves every command at a site refused, to warn whoever sends its setup."""
+        lattice = self.file.lattice
+        if self.finder is None or lattice is None:
+            return []
+        ns = setup.namespace or lattice.namespace
+        own = ns == lattice.namespace
+        up = lattice.hierarchy if own else setup.hierarchy or self.projects.hierarchies.get(ns)
+        wrong = await self.finder.hierarchy_wanted(ns, up)
+        where = "lattice.hierarchy in the config file" if own else "hierarchy in the setup"
+        out = [f"{wrong}, so every command at {site} is refused: say it as {where}"] if wrong else []
+        if lost := await self.finder.place_wanted(ns, site, setup.place):
+            out.append(f"{lost}, so every command at {site} is refused: say what the site is there as place in the setup")
+        return out
 
     def take_down(self, site: str, by: str) -> Stored:
         """Take away everything a site added. What only its policies allowed is refused again."""
@@ -367,10 +383,12 @@ class HelmService:
             return None, reasons
         policy, unsure = first(self.policies.policies, cmd)
         if unsure or first(self.cfg.routes, cmd)[1]:
-            reasons.append(f"can't tell which site {cmd.target} is at, so nor which site's rules it goes by")
+            why = await self._lost(cmd.target)
+            reasons.append(f"can't tell which site {cmd.target} is at{why}, so nor which site's rules it goes by")
             return None, reasons
         if cmd.site is None and not await self._ours(cmd.target):
-            reasons.append(f"can't tell that {cmd.target} is this node's own, so nor whose rules it goes by")
+            why = await self._lost(cmd.target)
+            reasons.append(f"can't tell that {cmd.target} is this node's own{why}, so nor whose rules it goes by")
             return None, reasons
         if cmd.adapter is None:
             reasons.append(f"no adapter handles {cmd.action} on {cmd.target}")
@@ -1170,8 +1188,20 @@ class HelmService:
         try:
             return await self.finder.site_of(target, sorted(held | await self._sites()))
         except Exception as e:
-            log.warning("can't tell which site %s is at (%s), so whatever goes by its site refuses", target, type(e).__name__)
+            log.warning("can't tell which site %s is at (%s), so whatever goes by its site refuses", target,
+                        e if isinstance(e, NotKnown) else type(e).__name__)
             return None
+
+    async def _lost(self, target: str) -> str:
+        """Why nobody can tell where a target is, in Lattice's words when it gave a reason."""
+        try:
+            if self.finder is not None:
+                await self.finder.site_of(target, sorted(await self._sites()))
+        except NotKnown as e:
+            return f" ({e})"
+        except Exception as e:
+            return f" (Lattice did not answer: {type(e).__name__})"
+        return ""
 
     async def _sites(self) -> set[str]:
         """Every site this Helm knows of. Relay not answering leaves its own, those set up here and those its policies name."""
