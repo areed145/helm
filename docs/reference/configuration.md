@@ -66,7 +66,7 @@ lattice:                                 # asked which site a target is at, by t
 
 ## Secrets
 
-`${NAME}` in `http.token` reads the environment, and Helm won't start if it isn't set. `${NAME}` in a caller's, an adapter's or `lattice`'s `token` reads the environment, so secrets stay out of the file.
+`${NAME}` in `http.token` reads the environment, and Helm won't start if it isn't set. `${NAME}` in a caller's, an adapter's or `lattice`'s `token` reads the environment, so secrets stay out of the file. So does it in `nats.password` and `nats.token`, where an unset variable is an error too. A variable has to be the whole value: with anything around it, or with a default, Helm won't start.
 
 | Variable | Sets |
 |---|---|

@@ -25,11 +25,12 @@ from typing import Any, Protocol
 from urllib.parse import quote
 
 import httpx
+from pydantic import field_validator
 
-from .adapters import NotKnown, _env
+from .adapters import NotKnown
 from .bus import Bus
 from .models import Command
-from .settings import Model
+from .settings import Model, env
 
 
 class LatticeConfig(Model):
@@ -41,6 +42,11 @@ class LatticeConfig(Model):
     hierarchy: str | None = None  # the hierarchy that leads up to the site (default: the ontology's own choice)
     token: str = ""
     timeout: float = 5.0
+
+    @field_validator("token")
+    @classmethod
+    def _env(cls, v: str) -> str:
+        return env(v) or ""
 
 
 class SiteFinder(Protocol):
@@ -69,9 +75,8 @@ class LatticeSites:
         self.transport = transport
 
     def _http(self) -> httpx.AsyncClient:
-        token = _env(self.cfg.token)
         return httpx.AsyncClient(base_url=f"{self.cfg.url.rstrip('/')}/api/ns/{self.cfg.namespace}",
-                                 headers={"Authorization": f"Bearer {token}"} if token else {},
+                                 headers={"Authorization": f"Bearer {self.cfg.token}"} if self.cfg.token else {},
                                  timeout=self.cfg.timeout, transport=self.transport)
 
     async def _paths(self, http: httpx.AsyncClient, target: str) -> list[list[dict[str, Any]]]:
@@ -114,8 +119,7 @@ class LatticeNames:
         self.transport = transport
 
     async def name_of(self, target: str, scheme: str, site: str) -> str:
-        token = _env(self.cfg.token)
-        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        headers = {"Authorization": f"Bearer {self.cfg.token}"} if self.cfg.token else {}
         async with httpx.AsyncClient(headers=headers, timeout=self.cfg.timeout, transport=self.transport) as http:
             base = f"{self.cfg.url.rstrip('/')}/api/ns/{self.cfg.namespace}"
             r = await http.get(f"{base}/entities/{quote(target, safe='')}")

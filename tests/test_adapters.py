@@ -63,3 +63,10 @@ async def test_an_action_cant_lead_to_another_service(action: str) -> None:
     ha = HomeAssistantAdapter("lake", "http://ha", "t", {"ent_DOOR": "lock.front_door"})
     with pytest.raises(AdapterError, match="must be <domain>.<service>"):
         await ha.dry_run(cmd("ent_DOOR", action))
+
+
+def test_an_adapters_token_comes_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LAKE_HA_TOKEN", "s3")
+    assert HomeAssistantAdapter("lake", "http://ha", "${LAKE_HA_TOKEN}").token == "s3"
+    with pytest.raises(ValueError, match="has to be the whole value"):
+        HomeAssistantAdapter("lake", "http://ha", "Bearer ${LAKE_HA_TOKEN}")
