@@ -35,8 +35,6 @@ from urllib.parse import quote
 import httpx
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from .models import Param
-from .policy import Limit
 from .reach import LatticeConfig
 from .settings import Model
 
@@ -151,17 +149,6 @@ class CatalogAction(Model):
             elif why := spec.wrong(params[name]):
                 out.append(f"{name}={params[name]!r} {why}")
         return out
-
-    def asks(self, limits: dict[str, Limit] | None) -> tuple[list[Param], list[dict[str, Any]]]:
-        """The values it takes, and what else a form needs to know of each. One it can do without is left out when the policy's
-        ``limits`` don't list it, since it would be refused."""
-        params, more = [], []
-        for name, spec in self.params.items():
-            if limits is not None and name not in limits and not spec.required:
-                continue
-            params.append(Param(name=name, min=spec.min, max=spec.max, unit=spec.unit, allowed=spec.allowed))
-            more.append({"label": spec.label or name, "type": spec.type, "required": spec.required})
-        return params, more
 
 
 class CatalogInterface(Model):

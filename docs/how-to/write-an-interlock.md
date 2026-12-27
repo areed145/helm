@@ -26,6 +26,9 @@ class Quiet:
         return None
 ```
 
+If yours goes by the action, look at `cmd.names` and not at `cmd.action`: an action from the [catalog](../explanation/catalog.md), such as
+`lockable.lock`, has its call `lock.lock` there too.
+
 Keep `check` free of side effects: it runs at request time and again right before the adapter.
 
 Add a method `says()` that returns what it looks at, such as `"it isn't loud after 22:00"`, and whoever approves a command reads that.

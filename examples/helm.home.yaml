@@ -1,9 +1,9 @@
-# The lake house's locks and lights by what they can do, whatever each one is: helm preview <id> lockable.lock
+# The lake house's locks and lights by what they can do, whatever each one is: helm preview <id> switchable.turn_on
 # The adapter is "log", so nothing in the house changes. Lattice's home ontology has the interfaces (relay's
 # drill/freezer/lattice/home.yaml). For now the catalog's actions can be previewed and not asked for.
 site: lake
 store: "sqlite:///helm.db"
-relay: {enabled: false}                  # with Relay, a preview also knows whether a lock is jammed
+relay: {enabled: false}                  # a lock needs Relay: without it, whether it is jammed isn't known, so it is refused
 http: {port: 8102}
 roles: {adam: [owners]}
 lattice: {url: "http://127.0.0.1:8095", namespace: home, scheme: ha_site, hierarchy: location, token: "${LATTICE_TOKEN}"}

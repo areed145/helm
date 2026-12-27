@@ -91,6 +91,20 @@ class Limit(BaseModel):
             out.append(f"at least {self.min:.10g}" if self.min is not None else f"at most {self.max:.10g}")
         return ", ".join(out)
 
+    def wrong(self, name: str, v: Any) -> list[str]:
+        """Why a param may not have this value."""
+        out = []
+        if self.allowed is not None and v not in self.allowed:
+            out.append(f"{name}={v!r} is not one of {self.allowed}")
+        if self.min is not None or self.max is not None:
+            if not isinstance(v, int | float) or isinstance(v, bool) or (isinstance(v, float) and not isfinite(v)):
+                out.append(f"{name}={v!r} is not a number")
+            elif self.min is not None and v < self.min:
+                out.append(f"{name}={v} is below the limit {self.min:g}")
+            elif self.max is not None and v > self.max:
+                out.append(f"{name}={v} is above the limit {self.max:g}")
+        return out
+
 
 def _number(value: Any) -> bool:
     try:
@@ -208,16 +222,7 @@ def check_limits(policy: Policy, params: dict[str, Any]) -> list[str]:
             if lim.required:
                 out.append(f"{name} is required")
             continue
-        v = params[name]
-        if lim.allowed is not None and v not in lim.allowed:
-            out.append(f"{name}={v!r} is not one of {lim.allowed}")
-        if lim.min is not None or lim.max is not None:
-            if not isinstance(v, int | float) or isinstance(v, bool) or (isinstance(v, float) and not isfinite(v)):
-                out.append(f"{name}={v!r} is not a number")
-            elif lim.min is not None and v < lim.min:
-                out.append(f"{name}={v} is below the limit {lim.min:g}")
-            elif lim.max is not None and v > lim.max:
-                out.append(f"{name}={v} is above the limit {lim.max:g}")
+        out += lim.wrong(name, params[name])
     return out
 
 

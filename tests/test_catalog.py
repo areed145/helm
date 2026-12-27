@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -9,12 +10,15 @@ import httpx
 import pytest
 import yaml
 from fastapi.testclient import TestClient
+from fastmcp import Client
 
 from helm.app import create_app
 from helm.bus import MemoryBus
 from helm.catalog import CatalogError, LatticeThings, Thing
+from helm.cli import main
 from helm.config import Config
 from helm.db import Database
+from helm.mcp_server import build_server
 from helm.models import CommandState
 from helm.reach import LatticeConfig
 from helm.service import HelmService
@@ -95,7 +99,8 @@ async def test_an_action_that_is_not_for_it_is_refused_with_why(target: str, act
 
 @pytest.mark.parametrize(("states", "why"), [
     (says("jammed"), "and it is jammed"), ([], "Relay has no one last value of it"),
-    (says("unlocked", quality="bad"), "its last value is bad"),
+    (says("unlocked", quality="bad"), "its last value, unlocked, is bad"),
+    (says("unlocked", quality="uncertain"), "is uncertain"), ([{"site": "lake"}], "Relay did not answer (KeyError)"),
 ])
 async def test_what_must_be_so_first_is_checked_and_not_knowing_is_no(states: list[dict[str, Any]], why: str) -> None:
     svc = node()
@@ -187,6 +192,108 @@ async def test_a_things_own_actions_with_what_a_form_needs() -> None:
     assert not (await svc.catalog_for("lt-door", "agent:seer"))[0]["own_approval"]
     assert "would" not in lock and "call" not in lock  # those name what is inside the house
     assert await svc.catalog_for("lt-shed") == [] and svc.audit.entries() == []
+
+
+def offered(param: dict[str, Any], limit: dict[str, Any]) -> HelmService:
+    act = {"params": {"level": param}, "calls": [{"action": "choke.set"}]}
+    return node(catalog={"adjustable": {"actions": {"set": act}}},
+                policies=[{"name": "p", "match": {"action": "choke.set"}, "limits": {"level": limit}}])
+
+
+@pytest.mark.parametrize(("param", "limit", "allowed"), [
+    ({"type": "text", "allowed": ["low", "mid"]}, {"allowed": ["mid", "high"]}, ["mid"]),
+    ({"type": "text", "allowed": ["low"]}, {"allowed": ["high"]}, []),
+    ({"type": "number", "allowed": [40, 90]}, {"max": 50}, [40]),
+    ({"type": "number", "allowed": [90]}, {"max": 50}, []),
+    ({"type": "number", "max": 50}, {"allowed": [40, 90]}, [40]),
+    ({"type": "text", "allowed": ["low"]}, {}, ["low"]),
+])
+async def test_a_form_offers_only_what_could_be_sent(param: dict[str, Any], limit: dict[str, Any], allowed: list[Any]) -> None:
+    svc = offered(param, limit)
+    [act] = await svc.catalog_for("lt-well")
+    assert act["params"][0]["allowed"] == allowed and act["allowed"] is bool(allowed)
+    for v in allowed:
+        assert (await svc.preview("lt-well", "adjustable.set", {"level": v}))["allowed"]
+
+
+async def test_a_value_the_policy_requires_is_required() -> None:
+    [act] = await offered({"type": "number", "required": False}, {"required": True}).catalog_for("lt-well")
+    assert act["params"][0]["required"]
+
+
+async def test_a_hold_shows_in_every_answer() -> None:
+    svc = node(policies=[CHOKES])
+    for target in ("lt-well", "lt-door"):
+        await svc.hold("bea", target=target, reason="painting")
+    door = (await svc.preview("lt-door", "lockable.lock"))["reasons"]
+    assert any("painting" in r for r in door)
+    assert any("painting" in r for r in (await svc.catalog_for("lt-well"))[0]["reasons"])
+    nowhere = {"adjustable": {"actions": {"set": VALVE["actions"]["set_position"]  # type: ignore[index]
+                                          | {"calls": [{"action": "choke.set", "where": {"make": ["x"]}}]}}}}
+    svc = node(catalog=nowhere)
+    await svc.hold("bea", target="lt-well", reason="painting")
+    [act] = await svc.catalog_for("lt-well")
+    assert not act["allowed"] and "painting" in act["reasons"][0] and "no call" in act["reasons"][1]
+
+
+async def test_what_must_be_so_first_is_read_from_the_reading_that_gives_it() -> None:
+    needs = [{"signal": "position", "is": [0]}]
+    svc = node(policies=[CHOKES], catalog={"adjustable": {"actions": {
+        "set_position": VALVE["actions"]["set_position"] | {"needs": needs}}}})  # type: ignore[index]
+    last(svc)["lt-well-position"] = says("0.0")
+    assert (await svc.catalog_for("lt-well"))[0]["allowed"]
+    last(svc)["lt-well-position"] = says("12")
+    assert (await svc.catalog_for("lt-well"))[0]["reasons"] == ["adjustable.set_position needs position to be 0, and it is 12"]
+    svc.things.all["lt-well"].signals["adjustable"]["position"].append({"id": "lt-other"})  # type: ignore[union-attr]
+    assert "Lattice has no one thing that gives it" in (await svc.catalog_for("lt-well"))[0]["reasons"][0]
+
+
+async def test_a_policys_own_tolerance_goes_first() -> None:
+    svc = node(policies=[CHOKES | {"confirm": {"tolerance": 5}}])
+    assert (await svc.preview("lt-well", "adjustable.set_position", {"percent": 40}))["expected"]["tolerance"] == 5
+
+
+async def test_the_audit_log_says_which_call_a_preview_was_of() -> None:
+    svc = node()
+    await svc.preview("lt-door", "lockable.lock")
+    await svc.preview("lt-porch", "light.turn_on")
+    named = {e["detail"]["action"]: e["detail"].get("call") for e in svc.audit.entries()}
+    assert named == {"lockable.lock": "lock.lock", "light.turn_on": None}
+
+
+async def test_an_interface_cannot_take_the_name_of_an_adapters_own_actions() -> None:
+    """Else ``valve.open_valve`` would stop working the day a catalog came with an interface called valve (found in review)."""
+    ha = {"house": {"type": "homeassistant", "url": "http://ha", "token": "t", "entities": {"lt-v": "valve.main"}}}
+    with pytest.raises(ValueError, match="adapter 'house' has actions of its own that start with valve"):
+        node(catalog={"valve": VALVE}, adapters=ha)
+    assert node(adapters=ha).catalog.covers("lockable.lock")
+
+
+async def test_over_mcp() -> None:
+    svc = node()
+    async with Client(build_server(svc)) as mcp:
+        assert len((await mcp.call_tool("catalog", {})).data) == 5
+        assert len((await mcp.call_tool("catalog", {"target": "lt-door"})).data) == 2
+        got = await mcp.call_tool("request_command", {"target": "lt-door", "action": "lockable.lock", "reason": "night"})
+        assert got.data["state"] == "blocked" and logged(svc) == []
+
+
+def test_on_the_command_line(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr("helm.app.build_service", lambda cfg: node())
+    main(["catalog", "lt-door"])
+    assert [a["action"] for a in json.loads(capsys.readouterr().out)] == ["lockable.lock", "lockable.unlock"]
+    main(["catalog"])
+    assert len(json.loads(capsys.readouterr().out)) == 5
+    with pytest.raises(SystemExit, match="Lattice doesn't know lt-nobody"):
+        main(["catalog", "lt-nobody"])
+
+
+def test_own_approval_goes_by_the_role_of_whoever_asks_over_http() -> None:
+    policy = {"name": "locks", "match": {"action": "lock.*"}, "approvals": 1, "approvers": ["owners"],
+              "own_approval": ["lt-door"]}
+    with TestClient(create_app(Config.model_validate({}), node(policies=[policy]), start=False)) as http:
+        for by, own in (("adam", True), ("bea", False)):
+            assert http.get("/api/catalog", params={"target": "lt-door", "by": by}).json()[0]["own_approval"] is own
 
 
 def test_over_http() -> None:

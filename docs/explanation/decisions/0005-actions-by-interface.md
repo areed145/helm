@@ -21,7 +21,8 @@ their verbs. It doesn't say what a verb takes, when it may be used or how to see
 ## What it costs
 
 - A preview asks Lattice what the thing is each time, and Relay for each signal it needs.
-- An interface can't have the name of an adapter's domain that the catalog calls, such as `light`: one name would mean two things.
+- An interface can't have the name of an adapter's domain, such as `light`: one name would mean two things. Helm refuses those it knows of,
+  and an adapter that doesn't declare its domains can still lose an action to a catalog that takes its name.
 - Verbs are named twice, in the ontology and in the catalog. A verb that only Lattice has can't be asked for.
 
 ## Not chosen
