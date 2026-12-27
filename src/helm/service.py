@@ -604,6 +604,8 @@ class HelmService:
             if (row := self._as_offered(a, offered[a["adapter"]].get(a["call"]))) is not None:
                 named.add(a["call"])
                 out.append(row)
+            elif self.catalog.needs(a["call"]):  # nor may the adapter's own stand in for it, without what it needs first
+                named.add(a["call"])
         for name, offers in offered.items():
             for offer in offers.values():
                 if offer.action in named:

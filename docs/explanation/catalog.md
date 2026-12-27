@@ -30,7 +30,7 @@ Lattice says which interfaces a thing has, and which reading gives each signal. 
 |---|---|
 | `params` | The values it takes, sent to the adapter under the same names. `type` is `number`, `integer`, `text` or `boolean`; `min`, `max`, `allowed`, `unit` and `label` are optional. A value is required unless `required: false` |
 | `needs` | What has to be so first: a `signal`, and the values it may have. It is read from Relay. It binds only this name: `lock.lock`, asked for in the adapter's words, is checked by its policy alone |
-| `confirm` | What shows that it worked: a `signal` at a `value`, or at what a `param` was given, give or take `tolerance`. Without it, Helm goes by what the adapter expects, and so it does for a thermostat, whose temperature is an attribute and no signal |
+| `confirm` | What shows that it worked: a `signal` at a `value`, or at what a `param` was given, give or take `tolerance`. Without it, Helm goes by what the adapter expects, and so it does for a thermostat, whose temperature is an attribute and no signal. If a value can turn the effect around, as a brightness of 0 does, keep it out with `min` |
 | `calls` | The adapter's action that carries it out. The first whose `where` fits the thing's attributes in Lattice is taken |
 
 ## What is checked

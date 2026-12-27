@@ -339,6 +339,35 @@ async def test_without_lattice_there_is_no_button_for_what_needs_something_first
         (f"lock.{v}", False, ["Lattice doesn't know lt-door"]) for v in ("lock", "unlock")]
 
 
+async def test_the_adapters_own_does_not_stand_in_for_one_that_needs_something_first() -> None:
+    svc = node(adapters={"house": {"type": "homeassistant", "url": "http://ha", "token": "t",
+                                   "entities": {"lt-door": "lock.front", "lt-porch": "light.porch"}}},
+               policies=[{"name": "all", "limits": {"code": {}}}])
+    svc.catalog.interfaces["lockable"].actions["unlock"].params["code"] = CatalogParam(type="text")
+    assert [a["action"] for a in await svc.actions("lt-door")] == ["lockable.lock"]  # a form can't ask for the code
+    svc.targets.all.clear()  # type: ignore[union-attr]
+    assert [a["allowed"] for a in await svc.actions("lt-porch")] == [True, True]  # a light needs nothing first
+
+
+async def test_a_choice_the_equipment_does_not_take_is_not_offered() -> None:
+    svc = warm("heat", temperature=68)
+    param = svc.catalog.interfaces["warmable"].actions["set"].params["temperature"]
+    param.allowed = [50, 70]
+    [a] = await svc.actions("lt-hall")
+    assert a["allowed"] and a["params"][0]["allowed"] == [70]
+    param.allowed = [50]
+    assert (await svc.actions("lt-hall"))[0]["reasons"] == ["the equipment takes no temperature that is allowed"]
+    param.allowed, param.max = None, 55
+    assert (await svc.actions("lt-hall"))[0]["reasons"] == ["the equipment takes no temperature that is allowed"]
+
+
+async def test_a_hold_is_named_also_when_the_catalog_refuses() -> None:
+    svc = node()
+    await svc.hold("bea", target="lt-door", reason="painting")
+    held, why = (await svc.request("lt-door", "lockable.open", requested_by="bea")).reasons
+    assert "painting" in held and "no action 'open'" in why
+
+
 async def test_what_was_not_seen_is_named_by_its_signal() -> None:
     svc = node(policies=[CHOKES | {"confirm": {"within": "1s"}}])
     last(svc)["lt-well-position"] = says("10")
