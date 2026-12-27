@@ -14,6 +14,7 @@ claude mcp add helm -- helm mcp -c /etc/helm/helm.yaml
 | `get_command` | One command with its audit trail |
 | `pending_commands` | Commands waiting for approval, with the holds on them |
 | `actions_for` | What can be asked of one entity now, each with what a preview says and the values it needs |
+| `get_measures` | [How the commands](../explanation/commands.md#measures) of the last `days` went |
 | `active_holds` | What people have on hold now |
 
 Whoever comes through MCP is recorded as an agent: a name without a prefix gets `agent:`. Over HTTP, once

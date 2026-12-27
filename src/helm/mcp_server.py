@@ -107,6 +107,12 @@ def build_server(svc: HelmService) -> Any:
         return [h.model_dump(mode="json") for h in svc.holds.active()]
 
     @mcp.tool
+    def get_measures(days: int = 7) -> dict[str, Any]:
+        """How the commands asked for in the last days (up to 90) went: how many are in each state, how many were seen to
+        work, and the median and longest time to approval, in seconds, with how many it is of."""
+        return svc.measures(days).model_dump(mode="json")
+
+    @mcp.tool
     async def actions_for(target: str) -> list[dict[str, Any]]:
         """What can be asked of one entity now, each with the approvals it needs and what would stop it."""
         return await svc.actions(target)

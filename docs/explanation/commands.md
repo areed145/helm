@@ -135,3 +135,13 @@ under whoever made it, with who it went from and to.
 
 A reassignment names the next person, and Helm has no sign-in id for them. So for an owner it was reassigned to, the name
 decides who can cancel it and who can't approve it. Names have to be unique among the people who sign in.
+
+## Measures
+
+`GET /api/measures?days=7` counts the commands asked for in the last days, at most 90, from the commands themselves.
+
+- `states` is how many are in each state now.
+- `seen` splits those that succeeded: `confirmed`, `unconfirmed`, `waiting`, and `unknown` when nothing says what to look for. The last are
+  neither good nor bad, so leave them out when you work out a share.
+- `approved` is the time from asking to the last approval a command needed: a `count`, a median (`median_s`) and the longest
+  (`longest_s`), in seconds. A command that ran without a person isn't in it, nor is one that nobody approved, which shows as `expired`.

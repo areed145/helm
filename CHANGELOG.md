@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `GET /api/measures` and the MCP tool `get_measures` say how the commands of the last days went: how many are in each state, how many
+  were seen to work, and how long approval took (#62).
 - A command can be confirmed by a value that is near enough (areed145/relay#348): `confirm.tolerance` on a policy says how far off a number
   may be, and `confirm.param` takes what to look for from the command. A choke asked for 40 % that reads 39.8 took effect. Without
   `tolerance` a value still has to be exact.

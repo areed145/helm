@@ -26,6 +26,7 @@ anyone else is refused. With only the shared token, or none, they are needed and
 | `POST /holds/{id}/lift` | `{"by": ..., "reason": ..., "override": ...}`: end a hold. `reason` is needed, and so is someone who may approve what it stops. One for work takes whoever placed it, or `override` |
 | `GET /audit?command=&limit=` | Audit rows |
 | `GET /audit/verify` | Check the hash chain |
+| `GET /api/measures?days=` | [How the commands](../explanation/commands.md#measures) of the last `days` (7, up to 90) went |
 | `GET /api/policies` | The policies, in order |
 | `GET /api/setups`, `GET /api/setups/{site}` | What each site adds to this node: `site`, `at`, `by` and the `setup` as it was sent |
 | `PUT /api/setups/{site}?dry_run=&by=` | Set a site up, or change it, without a restart. See [Set up a site](../how-to/set-up-a-site.md). Answers `{"site", "changed", "names", "warnings"}`; `dry_run=true` only checks. 409 when a policy's name is taken or an adapter isn't here, 422 when it doesn't load |
