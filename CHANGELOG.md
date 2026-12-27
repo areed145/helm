@@ -57,6 +57,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A command that was running when Helm stopped no longer stays `running` for good (#72). It fails within two minutes of the next start, with a
+  reason that says nobody knows whether the equipment acted, in the audit log too. Helm doesn't run it again.
 - Two spellings of a name no longer count as two people (#76). `Dana` could approve what `dana` had asked for, or approve a second time,
   where people don't sign in, and could become the owner of a command that `dana` had approved.
 - When Helm refuses its config, the error names the setting and no longer repeats its value, which can be a token (#79).

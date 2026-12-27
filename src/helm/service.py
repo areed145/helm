@@ -10,7 +10,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import time
 import unicodedata
+from collections.abc import AsyncIterator
 from datetime import datetime, timedelta
 from fnmatch import fnmatchcase
 from typing import Any
@@ -32,6 +34,9 @@ from .settings import TOKEN, parse_duration
 from .setups import Plan, Running, Setup, SetupStore, Stored, merge, warnings
 
 log = logging.getLogger("helm.service")
+BEAT = 10.0  # seconds between two signs that a Helm is still carrying out a command
+UNKNOWN = "Helm stopped while this command was running, so it isn't known whether the equipment acted: look before you ask again"
+LOST = 60.0  # without a sign for this long, the Helm that was is gone
 CHECKED_IN = 1.5  # seconds for all the checks of a command somebody only looks at: a screen waits 3 for the whole answer
 
 DDL = """
@@ -48,6 +53,12 @@ CREATE INDEX IF NOT EXISTS helm_commands_state ON helm_commands (state, created)
 CREATE TABLE IF NOT EXISTS helm_unconfirmed (
   command_id TEXT PRIMARY KEY,
   succeeded  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS helm_running (
+  command_id TEXT PRIMARY KEY,
+  started    TEXT,
+  runner     TEXT NOT NULL,
+  beat       INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS helm_command_keys (
   requested_by TEXT NOT NULL,
@@ -80,6 +91,8 @@ class HelmService:
         self.db = db
         self.bus = bus
         db.script(DDL)
+        self._me = new_id()  # this run of Helm: another start is another one
+        self._beats: dict[str, tuple[int, float]] = {}  # the last sign seen of each command that runs elsewhere, and when
         self.holds = HoldStore(db)
         self.audit = AuditLog(db)
         self.outbox = Outbox(db, bus, domain="control")
@@ -123,6 +136,10 @@ class HelmService:
             await asyncio.sleep(every)
             with contextlib.suppress(Exception):
                 self.expire()
+            try:
+                self.settle_lost()
+            except Exception:
+                log.exception("could not look for commands whose Helm stopped")
 
     async def _watcher(self) -> None:
         while True:
@@ -690,17 +707,22 @@ class HelmService:
                 self._event(cmd, "blocked", "helm", causation=cause, reasons=reasons)
                 return cmd
             started = self._event(cmd, "started", actor, causation=cause, adapter=cmd.adapter, acts_on=cmd.acts_on)
+            self.db.execute("INSERT INTO helm_running (command_id, started, runner, beat) VALUES (?, ?, ?, 0)",
+                            (cmd.id, started, self._me))
         assert cmd.adapter is not None
         since = now()
         try:
-            result = await self.adapters[cmd.adapter].execute(cmd)
+            async with self._beating(cmd.id):
+                result = await self.adapters[cmd.adapter].execute(cmd)
         except Exception as e:  # any adapter failure is recorded; Helm never retries a command on its own
             with self.db.transaction():
+                self.db.execute("DELETE FROM helm_running WHERE command_id = ?", (cmd.id,))
                 cmd.state, cmd.reasons = CommandState.FAILED, [f"{type(e).__name__}: {e}"]
                 self._save(cmd)
                 self._event(cmd, "failed", "helm", causation=started, error=cmd.reasons[0])
             return cmd
         with self.db.transaction():
+            self.db.execute("DELETE FROM helm_running WHERE command_id = ?", (cmd.id,))
             cmd.state, cmd.result = CommandState.SUCCEEDED, result
             if cmd.expected and before is not None and policy and policy.confirm:
                 value = before[1]
@@ -713,6 +735,59 @@ class HelmService:
             if cmd.confirmation:
                 self.db.execute("INSERT INTO helm_unconfirmed (command_id, succeeded) VALUES (?, ?)", (cmd.id, succeeded))
         return cmd
+
+    @contextlib.asynccontextmanager
+    async def _beating(self, command_id: str) -> AsyncIterator[None]:
+        """Show that this Helm is still at a command, so that another on the same database leaves it alone."""
+        async def beat() -> None:
+            while True:
+                await asyncio.sleep(BEAT)
+                with contextlib.suppress(Exception):
+                    self.db.execute("UPDATE helm_running SET beat = beat + 1 WHERE command_id = ?", (command_id,))
+
+        task = asyncio.create_task(beat(), name=f"helm-beat-{command_id}")
+        try:
+            yield
+        except asyncio.CancelledError:  # it was cut off here, so nobody will write down how it ended
+            self.db.execute("UPDATE helm_running SET runner = '' WHERE command_id = ?", (command_id,))
+            raise
+        finally:
+            task.cancel()
+
+    def settle_lost(self, at: float | None = None) -> list[str]:
+        """Fail each running command whose Helm stopped before it wrote down how it ended. Nobody knows whether the equipment
+        acted, and the command says so. Helm doesn't run it again.
+
+        One that another Helm is still carrying out is left alone. Whether it is shows in its signs, and they are timed by this
+        Helm's own clock, so the clocks of two don't have to agree. If a Helm that was only held up finishes after all, what it
+        writes down then is how the command ended."""
+        at = time.monotonic() if at is None else at
+        # one that was running before Helm kept signs has none yet
+        for r in self.db.query("SELECT id FROM helm_commands WHERE state = 'running' "
+                               "AND id NOT IN (SELECT command_id FROM helm_running)"):
+            self.db.execute("INSERT INTO helm_running (command_id, runner, beat) VALUES (?, '', 0) ON CONFLICT DO NOTHING",
+                            (r["id"],))
+        rows = self.db.query("SELECT * FROM helm_running WHERE runner <> ?", (self._me,))
+        before, self._beats = self._beats, {}
+        for r in rows:
+            was = before.get(r["command_id"])
+            self._beats[r["command_id"]] = was if was and was[0] == r["beat"] else (r["beat"], at)
+        out: list[str] = []
+        for r in rows:
+            if at - self._beats[r["command_id"]][1] < LOST:
+                continue
+            with self.db.transaction():
+                if not self.db.execute("DELETE FROM helm_running WHERE command_id = ? AND beat = ?",
+                                       (r["command_id"], r["beat"])):
+                    continue  # it gave a sign, or another Helm has just settled it
+                cmd = self.get(r["command_id"])
+                if cmd.state is not CommandState.RUNNING:
+                    continue
+                cmd.state, cmd.reasons = CommandState.FAILED, [UNKNOWN]
+                self._save(cmd)
+                self._event(cmd, "failed", "helm", causation=r["started"], error=UNKNOWN)
+                out.append(cmd.id)
+        return out
 
     # -- whether it took effect ------------------------------------------------------------------------------
     @staticmethod

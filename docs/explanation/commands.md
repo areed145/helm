@@ -18,6 +18,11 @@ Dispatch `case_id` and a `correlation` id that ties it to the alert and case tha
 
 `reasons` says why a command was blocked, rejected or failed.
 
+If Helm stops while an adapter is carrying out a command, nobody has written down how it ended, though the equipment may have acted. The
+next Helm fails such a command within about two minutes of its start, with a reason that says the outcome isn't known, and doesn't run it again.
+Look at the equipment before you ask again. A command that another Helm on the same database is still carrying out is left alone. If a
+Helm was only held up, and does finish, the command ends with what it writes down then.
+
 ## Did it take effect?
 
 `succeeded` means the adapter's system took the order. A lock can take it and jam. So Helm then watches the target's last
