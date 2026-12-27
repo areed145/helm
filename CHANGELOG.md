@@ -29,7 +29,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - The review check on a pull request fails when nothing was reviewed, and the drills job runs every drill in Relay's `drill/`
-  (areed145/relay#406).
+  (areed145/relay#406). It prints how the review ended, in the review's own words (areed145/relay#419), and warns about one that only
+  skimmed.
 - The files every piece's terminal console shares are Relay's latest: a console can open with a person's own sign-in
   (areed145/relay#368). Nothing here uses it yet.
 - What a site's setup adds is for that site only (areed145/relay#342). Its policies and routes fit targets that Lattice has there, and its
