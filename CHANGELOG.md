@@ -49,6 +49,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `max_per_hour` counts from when a command ran, not from when it was asked for (#64). One that waited long for its approval was not
+  counted, so another could run right after it.
 - Helm won't start with a secret such as `"p-${NAME}"` or `"${NAME:-}"` (areed145/relay#231). A variable has to be the whole
   value: with anything around it, the text in the file was taken as the secret. `nats.password` and `nats.token` read
   the environment too (areed145/relay#227), and one whose variable isn't set is an error.

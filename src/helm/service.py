@@ -292,11 +292,10 @@ class HelmService:
             reasons.append("no policy allows this command")
             return None, reasons
         reasons += await self.policies.checks(policy, cmd, at, limited)
-        if policy.max_per_hour is not None:
-            since = iso(at - timedelta(hours=1))
-            row = self.db.one("SELECT COUNT(*) AS n FROM helm_commands WHERE target = ? AND action = ? "
-                              "AND state IN ('running', 'succeeded', 'failed') AND created >= ?",
-                              (cmd.target, cmd.action, since))
+        if policy.max_per_hour is not None:  # by when each started: one can wait for its approval longer than an hour
+            row = self.db.one("SELECT COUNT(*) AS n FROM helm_commands c JOIN helm_audit a ON a.command_id = c.id "
+                              "WHERE c.target = ? AND c.action = ? AND a.event = 'started' AND a.at >= ?",
+                              (cmd.target, cmd.action, iso(at - timedelta(hours=1))))
             if row and int(row["n"]) >= policy.max_per_hour:
                 reasons.append(f"more than {policy.max_per_hour} per hour on {cmd.target}")
         return policy, reasons
