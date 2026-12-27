@@ -139,6 +139,9 @@ under whoever made it, with who it went from and to.
 A reassignment names the next person, and Helm has no sign-in id for them. So for an owner it was reassigned to, the name
 decides who can cancel it and who can't approve it. Names have to be unique among the people who sign in.
 
+Names are compared without their capitals and extra spaces everywhere Helm asks whether two are one person, so `Dana` can't approve what
+`dana` asked for, and the two don't count as two approvals.
+
 ## Measures
 
 `GET /api/measures?days=7` counts the commands asked for in the last days, at most 90, from the commands themselves.

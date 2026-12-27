@@ -57,6 +57,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Two spellings of a name no longer count as two people (#76). `Dana` could approve what `dana` had asked for, or approve a second time,
+  where people don't sign in, and could become the owner of a command that `dana` had approved.
 - When Helm refuses its config, the error names the setting and no longer repeats its value, which can be a token (#79).
 - Helm doesn't start when the config file it was given isn't there (areed145/relay#422). It ran on its defaults, without the token the
   file asks for. The image names `/etc/helm/helm.yaml`: to run it without a file, set `HELM_CONFIG` to nothing.

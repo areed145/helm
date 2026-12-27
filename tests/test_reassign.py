@@ -57,6 +57,21 @@ async def test_who_may_reassign(svc: HelmService) -> None:
         await svc.reassign(cmd.id, "dee", "service:dispatch", owner="bea")
 
 
+async def test_capitals_and_spaces_dont_make_two_people_of_one(svc: HelmService) -> None:
+    cmd = await ask(svc)
+    with pytest.raises(CommandError, match="requester"):
+        await svc.approve(cmd.id, "Cal", roles=["owners"])
+    with pytest.raises(CommandError, match="already"):
+        await svc.reassign(cmd.id, " CAL", "cal")
+    await svc.approve(cmd.id, "adam")
+    with pytest.raises(CommandError, match="already approved"):
+        await svc.approve(cmd.id, "Adam", roles=["owners"])
+    with pytest.raises(CommandError, match="approved this command"):
+        await svc.reassign(cmd.id, "ADAM", "Cal")
+    await svc.reassign(cmd.id, "dee", "Cal")
+    assert [c.id for c in svc.commands(owner="Dee")] == [cmd.id]
+
+
 async def test_the_same_handover_twice_moves_it_once(svc: HelmService) -> None:
     cmd = await ask(svc)
     for _ in range(2):
