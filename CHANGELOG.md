@@ -14,7 +14,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - A [catalog](docs/explanation/catalog.md) of actions by Lattice interface (areed145/relay#81): `lockable.lock` or `switchable.turn_on`, with
   typed values, what must be so first, what shows that it worked and the adapter's action that carries it out. `GET /api/catalog`, the MCP
   tool `catalog` and `helm catalog` list them, for one target too, and `POST /commands/preview` takes them. An action an interface doesn't
-  have is refused with those it has. They can only be previewed for now: a request for one is `blocked`.
+  have is refused with those it has.
+- `POST /commands` takes the catalog's actions (areed145/relay#81). Everything is checked at the request and again before the command runs,
+  also whether the catalog and Lattice still say the same. A command has its adapter's action in `call`, and so do its `requested` and
+  `started` events; register the kinds at the Relay hub again. `GET /actions` lists actions by their catalog name. A rate limit counts both.
 - `GET /api/measures` and the MCP tool `get_measures` say how the commands of the last days went: how many are in each state, how many
   were seen to work, and how long approval took (#62).
 - A waiting command says how it stands (#73): `checks` on `GET /commands/{id}` and `get_command` has the limits, rate and interlocks it is
