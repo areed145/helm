@@ -39,6 +39,8 @@ class AuditLog:
 
     def append(self, command_id: str, actor: str, event: str, detail: dict[str, Any] | None = None) -> str:
         with self.db.transaction():
+            if self.db.dialect == "postgres":  # one writer at a time until it commits, or two entries follow the same one
+                self.db.execute("SELECT pg_advisory_xact_lock(hashtext('helm_audit'))")
             last = self.db.one("SELECT hash FROM helm_audit ORDER BY seq DESC LIMIT 1")
             prev = last["hash"] if last else GENESIS
             at, body = iso(now()) or "", dumps(detail or {})
