@@ -168,6 +168,23 @@ async def test_an_exercise_may_use_only_adapters_marked_for_one() -> None:
     assert (c.state, c.adapter) == ("pending", "sim")
 
 
+async def test_a_command_and_a_hold_say_whether_they_are_an_exercises() -> None:
+    svc, _ = node(adapters=FILE["adapters"] | {"sim": {"type": "log", "exercise": True}})
+    routes = [{"match": {"action": "valve.*"}, "adapter": "sim"}]
+    svc.set_up("pad7", Setup.model_validate(PAD | {"exercise": True, "routes": routes}), "adam")
+    made_up = await svc.request("ent_VALVE", "valve.open", requested_by="bea")
+    lamp = await svc.request("ent_LAMP", "light.turn_on", requested_by="adam")
+    await svc.hold("adam", command_id=made_up.id)
+    for thing, site in (("ent_VALVE", "pad7"), ("ent_LAMP", "lake")):
+        await svc.hold("adam", target=thing)
+        await svc.hold("adam", site=site)
+    api = TestClient(create_app(svc.cfg, svc))
+    assert {c["id"]: c["exercise"] for c in api.get("/commands").json()} == {made_up.id: True, lamp.id: False}
+    assert api.get(f"/commands/{made_up.id}").json()["exercise"] is True
+    said = {h["command_id"] or h["target"] or h["site"]: h["exercise"] for h in api.get("/holds").json()}
+    assert said == {made_up.id: True, "ent_VALVE": True, "pad7": True, "ent_LAMP": False, "lake": False}
+
+
 async def test_an_exercise_never_shares_a_project_with_something_real() -> None:
     svc, _ = node()
     pretend = PAD | {"exercise": True, "routes": []}
