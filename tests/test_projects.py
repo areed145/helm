@@ -5,12 +5,13 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
+import pytest
 
 from helm.bus import MemoryBus, own_registry
 from helm.config import Config
 from helm.db import Database
 from helm.service import HelmService
-from helm.setups import Setup
+from helm.setups import Setup, SetupError
 
 from .conftest import calls
 
@@ -143,3 +144,28 @@ async def test_an_event_says_which_site_its_command_is_about() -> None:
     [asked] = [e for e in svc.bus.published if e.kind == "control.command.requested"]  # type: ignore[attr-defined]
     own_registry().check(asked)
     assert asked.source.site == "lake" and asked.data["site"] == "pad7"
+
+
+async def test_an_exercise_may_use_only_adapters_marked_for_one() -> None:
+    adapters = FILE["adapters"] | {"sim": {"type": "log", "exercise": True}, "odd": {"type": "log", "exercise": "no"}}
+    svc, _ = node(adapters=adapters)
+    pretend = PAD | {"exercise": True}
+    for adapter in ("plant", "odd"):
+        real = pretend | {"routes": [{"match": {"action": "valve.*"}, "adapter": adapter}]}
+        with pytest.raises(SetupError, match="isn't marked for exercises"):
+            svc.set_up("pad7", Setup.model_validate(real), "adam", dry_run=True)
+    svc.set_up("pad7", Setup.model_validate(pretend | {"routes": [{"match": {"action": "valve.*"}, "adapter": "sim"}]}), "adam")
+    c = await svc.request("ent_VALVE", "valve.open", requested_by="bea")
+    assert (c.state, c.adapter) == ("pending", "sim")
+
+
+async def test_an_exercise_never_shares_a_project_with_something_real() -> None:
+    svc, _ = node()
+    pretend = PAD | {"exercise": True, "routes": []}
+    for own in (pretend | {"namespace": "home"}, {k: v for k, v in pretend.items() if k != "namespace"}):
+        with pytest.raises(SetupError, match="other than this node's own"):
+            svc.set_up("pad7", Setup.model_validate(own), "adam")
+    svc.set_up("pad7", Setup.model_validate(PAD), "adam")
+    more = pretend | {"policies": []}
+    with pytest.raises(SetupError, match="pad7 in the same namespace"):
+        svc.set_up("pad8", Setup.model_validate(more), "adam")
