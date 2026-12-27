@@ -70,7 +70,7 @@ lattice:                                 # asked which site a target is at, by t
 
 | Variable | Sets |
 |---|---|
-| `HELM_CONFIG` | The config file |
+| `HELM_CONFIG` | The config file. Helm doesn't start when it isn't there; leave it empty to run without one |
 | `HELM_SITE`, `HELM_STORE`, `HELM_PORT` | `site`, `store`, `http.port` |
 | `HELM_TOKEN` | `http.token`, the shared bearer token for the API |
 | `OPS_OS_LINKS` | Where a person opens each piece's console, for the `0` key: `conn=:8110,relay=:8096`. The same value for every piece |

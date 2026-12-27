@@ -62,3 +62,14 @@ def test_the_nats_password_and_token_come_from_the_environment(
         monkeypatch.setenv("SOME_SECRET", value) if value is not None else monkeypatch.delenv("SOME_SECRET")
         with pytest.raises(ValidationError, match="isn't set"):
             load_config(f)
+
+
+def test_a_named_file_that_isnt_there_stops_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    gone = tmp_path / "helm.yaml"
+    with pytest.raises(ValueError, match="--config names a config file that isn't there: .*helm.yaml"):
+        load_config(gone)
+    monkeypatch.setenv("HELM_CONFIG", str(gone))
+    with pytest.raises(ValueError, match=r"\$HELM_CONFIG names a config file that isn't there"):
+        load_config()
+    monkeypatch.setenv("HELM_CONFIG", "")
+    assert load_config()
