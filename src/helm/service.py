@@ -971,9 +971,9 @@ class HelmService:
         """Expire every pending command past its approval window."""
         at = at or now()
         out: list[str] = []
-        with self.db.transaction():
-            for r in self.db.query("SELECT id, expires FROM helm_commands WHERE state = 'pending' AND expires < ?",
-                                   (iso(at),)):
+        late = self.db.query("SELECT id, expires FROM helm_commands WHERE state = 'pending' AND expires < ?", (iso(at),))
+        for r in late:
+            with self.db.transaction():  # one each: holding one while waiting for the next can lock out another Helm for good
                 if not self._lock(r["id"]):
                     continue
                 cmd = self.get(r["id"])
