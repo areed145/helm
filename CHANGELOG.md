@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A command and a hold say whether they are an exercise's (#95): `exercise` in `GET /commands`, `GET /commands/{id}`, `GET /holds` and the MCP
+  tools, so that a screen can keep a made-up one apart from a real one.
 - A setup can say that its project isn't real (areed145/relay#455): `exercise: true`. It needs a namespace that nothing real is in, and its
   routes may name only adapters that the node's file marks `exercise: true`, so a made-up command can't reach a real device.
 - A site's setup says which project the site is part of (areed145/relay#452): `namespace`, the Lattice namespace with its things, and

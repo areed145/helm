@@ -150,7 +150,8 @@ def test_holds_over_http() -> None:
         hold = r.json()
         assert c.get(f"/commands/{cid}", headers=shared).json()["holds"] == [hold]
         [listed] = c.get("/commands", headers=shared, params={"state": "pending"}).json()
-        assert listed["holds"] == [hold] == c.get("/holds", headers=seer).json()
+        assert listed["holds"] == [hold]
+        assert c.get("/holds", headers=seer).json() == [hold | {"exercise": False}]
         assert c.get("/api/info", headers=shared).json()["holds"] == 1
         lift = f"/holds/{hold['id']}/lift"
         assert c.post(lift, headers=shared, json={"by": "adam"}).status_code == 422

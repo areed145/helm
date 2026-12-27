@@ -1221,11 +1221,29 @@ class HelmService:
                 if h.id not in held.seen and (h.site or h.for_work or (h.target and self.finder) or on(h, cmd))]
 
     async def shown(self, commands: list[Command]) -> list[dict[str, Any]]:
-        """Commands as a caller sees them: each with the ``holds`` on it while it waits."""
+        """Commands as a caller sees them: each with the ``holds`` on it while it waits, and whether it is an ``exercise``."""
         waiting = [c for c in commands if c.state is CommandState.PENDING]
         held = dict(zip((c.id for c in waiting), await asyncio.gather(*(self.held(c) for c in waiting)), strict=True))
-        return [c.model_dump(mode="json")
+        unreal = self._exercises()
+        return [c.model_dump(mode="json") | {"exercise": c.site in unreal}
                 | {"holds": [h.model_dump(mode="json") for h in (held[c.id].holds if c.id in held else [])]} for c in commands]
+
+    async def shown_holds(self, holds: list[Hold]) -> list[dict[str, Any]]:
+        """Holds as a caller sees them: each says whether what it is on is an ``exercise``'s."""
+        self._catch_up()
+        unreal = self._exercises()
+
+        async def site(h: Hold) -> str | None:
+            if h.command_id:
+                return self.get(h.command_id).site
+            return h.site or (await self._where(h.target) if h.target else None)
+
+        sites = await asyncio.gather(*(site(h) for h in holds)) if unreal else [None] * len(holds)
+        return [h.model_dump(mode="json") | {"exercise": at in unreal} for h, at in zip(holds, sites, strict=True)]
+
+    def _exercises(self) -> set[str | None]:
+        """The sites that aren't real."""
+        return {s.site for s in self.setups.all() if s.setup.exercise}
 
     async def hold(self, by: str, *, command_id: str | None = None, target: str | None = None, site: str | None = None,
                    for_work: bool = False, reason: str = "", by_id: str | None = None) -> Hold:

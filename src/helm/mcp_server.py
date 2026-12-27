@@ -103,9 +103,9 @@ def build_server(svc: HelmService) -> Any:
         return await svc.shown(svc.commands(CommandState.PENDING))
 
     @mcp.tool
-    def active_holds() -> list[dict[str, Any]]:
+    async def active_holds() -> list[dict[str, Any]]:
         """What people have on hold now: a command, an entity or a whole site. Nothing on hold runs."""
-        return [h.model_dump(mode="json") for h in svc.holds.active()]
+        return await svc.shown_holds(svc.holds.active())
 
     @mcp.tool
     def get_measures(days: int = 7) -> dict[str, Any]:

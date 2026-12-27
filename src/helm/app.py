@@ -273,7 +273,7 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
     @app.get("/holds")
     async def holds(who: Reader, active: bool = True, limit: int = Query(100, ge=1, le=1000)) -> list[dict[str, Any]]:
         """What is on hold now, newest first; with ``active=false``, holds that ended too."""
-        return [h.model_dump(mode="json") for h in (svc.holds.active()[:limit] if active else svc.holds.all(limit))]
+        return await svc.shown_holds(svc.holds.active()[:limit] if active else svc.holds.all(limit))
 
     @app.post("/holds", status_code=201)
     async def hold(who: Decider, body: HoldIn) -> dict[str, Any]:
