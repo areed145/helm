@@ -19,6 +19,7 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field, model_validator
 
 from . import __version__
+from .catalog import CatalogError
 from .config import Config
 from .db import Database
 from .measures import MOST_DAYS
@@ -195,6 +196,18 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
     async def take_down(who: Installer, site: str, by: str | None = None) -> dict[str, Any]:
         name = who.named(by, "by")
         return found(lambda: svc.take_down(site, name)).model_dump(mode="json", exclude_unset=True)
+
+    @app.get("/api/catalog", summary="The actions each interface has")
+    async def catalog(who: Reader, target: str | None = Query(None, min_length=1), by: str | None = None) -> list[dict[str, Any]]:
+        """Every action in the catalog. With ``target``, only those for it, each with what a preview says for whoever asks and
+        the values it takes. Changes nothing."""
+        if target is None:
+            return svc.in_catalog()
+        name = who.named(by, "by") if who.name or by else ""
+        try:
+            return await svc.catalog_for(target, name if May.DECIDE in who.may else "", who.roles)
+        except CatalogError as e:
+            raise HTTPException(409, str(e)) from e
 
     @app.post("/commands/preview")
     async def preview(who: Requester, body: PreviewIn) -> dict[str, Any]:

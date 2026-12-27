@@ -2,7 +2,7 @@
 
 ```
 helm [-c CONFIG] [--url URL] [--tab TAB] [--no-splash]   # the terminal console
-helm [-c CONFIG] serve | mcp | preview | verify | demo
+helm [-c CONFIG] serve | mcp | preview | catalog | verify | demo
 ```
 
 With no command, `helm` opens the [terminal console](console.md) on the Helm at `--url` (default `$HELM_URL`, else this
@@ -18,5 +18,6 @@ machine's port in the config), with `HELM_TOKEN` as its token. It only shows thi
 | `serve` | Run Helm, and serve the terminal console at `/`, the web page at `/web` and the [HTTP API](api.md). `--host`, `--port` |
 | `mcp` | Run the [MCP server](mcp.md). `--transport stdio` or `http`, `--port` |
 | `preview TARGET ACTION [PARAMS]` | Dry-run a command against the policies and adapters. `PARAMS` is a JSON object |
+| `catalog [TARGET]` | The [catalog's](../explanation/catalog.md) actions, or those for one target with what would stop each now |
 | `verify` | Check the audit log's hash chain; exits with 1 when it is broken |
 | `demo` | Three commands through policies, approval and limits, in memory |

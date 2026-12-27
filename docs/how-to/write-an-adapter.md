@@ -79,6 +79,12 @@ An action that needs a value is an `Offer` that says which, so a person can be a
 
 Helm narrows `min` and `max` to the policy's `limits`. With `why_not` instead of `params`, it shows why the equipment can't take one now.
 
+Declare the first words of your actions in `domains`, so that no interface in the [catalog](../explanation/catalog.md) can take the name:
+
+```python
+    domains = frozenset({"valve"})
+```
+
 Then `helm preview` a command for it, and check that the dry run says exactly what would be written.
 
 At work, plant networks send data up and out through a DMZ, never down into the control layer. A work adapter writes

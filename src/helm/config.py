@@ -5,8 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
+from .catalog import CatalogInterface, check
 from .policy import Match, Policy
 from .reach import LatticeConfig
 from .settings import HttpConfig, Model, NodeConfig, load
@@ -43,6 +44,13 @@ class Config(NodeConfig):
     sweep: str = "30s"
     # asked which site a target is at, by the site_reachable interlock
     lattice: LatticeConfig | None = None
+    # the actions each Lattice interface has: see catalog.py
+    catalog: dict[str, CatalogInterface] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _catalog(self) -> Config:
+        check(self.catalog, self.lattice is not None)
+        return self
 
 
 def load_config(path: str | Path | None = None, **overrides: Any) -> Config:

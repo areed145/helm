@@ -104,12 +104,14 @@ nav:
       - Commands: explanation/commands.md
       - Policies: explanation/policies.md
       - Adapters: explanation/adapters.md
+      - The catalog: explanation/catalog.md
       - The audit log: explanation/audit.md
       - Decisions:
           - 1. Your own approval, on listed devices: explanation/decisions/0001-own-approval.md
           - 2. Only the params a policy lists: explanation/decisions/0002-only-listed-params.md
           - 3. A site's rules are its own: explanation/decisions/0003-a-sites-rules-are-its-own.md
           - 4. A hold for work on equipment: explanation/decisions/0004-hold-for-work.md
+          - 5. Actions by interface: explanation/decisions/0005-actions-by-interface.md
   - Project:
       - project/index.md
       - Plan: project/plan.md

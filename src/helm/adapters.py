@@ -56,6 +56,9 @@ class Adapter(Protocol):
     # An adapter may also have ``async def offers(self, target: str) -> list[str | Offer]``: the actions that make sense for
     # a target now. One that needs no params is its name, such as ``light.turn_on``, and an ``Offer`` says which values the
     # others need. Helm then lists them for a person to ask for.
+    #
+    # And ``domains``, the first words of its actions, such as ``light``. An interface in the catalog can't have one of those
+    # names: ``valve.open_valve`` would then be the catalog's to answer, and no longer reach the adapter.
 
 
 class EntityFinder(Protocol):
@@ -95,6 +98,15 @@ _AFTER = {
     "valve.open_valve": "open", "valve.close_valve": "closed",
 }  # fmt: skip
 
+
+# the usual domains Home Assistant has services for. An integration can add others.
+_DOMAINS = frozenset("""
+alarm_control_panel assist_satellite automation backup button calendar camera climate conversation counter cover date
+datetime device_tracker esphome fan frontend group hassio homeassistant humidifier image input_boolean input_button
+input_datetime input_number input_select input_text lawn_mower light lock logger media_player modbus mqtt notify number
+persistent_notification person recorder remote rest_command scene schedule script select shell_command siren switch
+system_log text time timer todo tts update vacuum valve wake_on_lan water_heater weather zha zone zwave_js
+""".split())
 
 SET_TEMPERATURE = "climate.set_temperature"
 READ = 2.5  # seconds to wait for what a thermostat is set to: someone is looking at a page meanwhile
@@ -168,6 +180,8 @@ class HomeAssistantAdapter:
     device. A target with no entity is refused. So are params that say what to act on: policies, approvals and the audit
     log go by the command's target.
     """
+
+    domains = _DOMAINS
 
     def __init__(self, name: str, url: str, token: str, entities: dict[str, str] | None = None, timeout: float = 10.0,
                  transport: httpx.AsyncBaseTransport | None = None, site: str | None = None, scheme: str = "ha_entity",
