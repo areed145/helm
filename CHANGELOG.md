@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A setup can say that its project isn't real (areed145/relay#455): `exercise: true`. It needs a namespace that nothing real is in, and its
+  routes may name only adapters that the node's file marks `exercise: true`, so a made-up command can't reach a real device.
 - A site's setup says which project the site is part of (areed145/relay#452): `namespace`, the Lattice namespace with its things, and
   `place`, what the site itself is there. Helm finds a target in whichever namespace has it, and refuses one that two have. The config
   file's policies and routes are for the node's own project only, so what a house allows is never allowed at an oilfield beside it.

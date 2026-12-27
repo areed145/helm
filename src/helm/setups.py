@@ -16,6 +16,9 @@ refused where a site's rule would have decided.
 left out, and ``place`` what the site itself is there (``site=pad7``). The file's own rules are for the node's own project, so a
 target of another goes by its site's rules or is refused (areed145/relay#452).
 
+``exercise: true`` says that the project isn't real. Then it needs a namespace of its own, and its routes may name only
+adapters that the file marks ``exercise: true`` (areed145/relay#455).
+
 The node's file comes first, then the sites in the order they first came. The first policy that fits decides, so a setup
 can allow what was refused so far, but never loosen a policy that is already here. Adapters stay in the file: they hold
 the addresses and secrets of equipment.
@@ -60,6 +63,7 @@ class Setup(Model):
         pattern=r"^[^=\s]+=\S.*$",
         description="What the site itself is in Lattice, as scheme=value; `lattice.scheme` with the site's name when left out",
     )
+    exercise: bool = Field(False, description="The project isn't real: its routes may name only adapters marked for exercises")
     policies: list[Policy] = Field(default_factory=list)
     routes: list[Route] = Field(default_factory=list)
     roles: dict[str, list[str]] = Field(default_factory=dict)
@@ -113,6 +117,19 @@ def _here(match: Match, site: str, what: str) -> Match:
     return match.model_copy(update={"site": site})
 
 
+def _apart(file: Config, site: str, setup: Setup, real: dict[str | None, str]) -> None:
+    """Refuse an exercise that shares a project with something real, or that could reach real equipment."""
+    if setup.namespace in (None, file.lattice.namespace if file.lattice else None):
+        raise SetupError(f"{site}'s setup is an exercise, so it needs a namespace other than this node's own")
+    if other := real.get(setup.namespace):
+        raise SetupError(f"{site}'s setup is an exercise, and {other} in the same namespace ({setup.namespace}) is not")
+    for r in setup.routes:
+        if (raw := file.adapters.get(r.adapter)) is not None and raw.get("exercise") is not True:
+            raise SetupError(
+                f"{site}'s setup is an exercise, and adapter {r.adapter!r} isn't marked for exercises in the node's file"
+            )
+
+
 def merge(file: Config, setups: dict[str, Setup], adapters: list[str], apart: frozenset[str] = frozenset()) -> Config:
     """The file's configuration with each site's setup after it, or ``SetupError`` naming what doesn't fit. The file's rules
     aren't about the sites ``apart``: those are in other projects."""
@@ -120,7 +137,10 @@ def merge(file: Config, setups: dict[str, Setup], adapters: list[str], apart: fr
     policies = [p.model_copy(update={"match": p.match.apart_from(apart)}) for p in file.policies]
     routes = [r.model_copy(update={"match": r.match.apart_from(apart)}) for r in file.routes]
     roles = {p: list(r) for p, r in file.roles.items()}
+    real = {s.namespace: site for site, s in setups.items() if not s.exercise}
     for site, s in setups.items():
+        if s.exercise:
+            _apart(file, site, s, real)
         for p in s.policies:
             if had := owners.get(p.name):
                 raise SetupError(f"policy {p.name!r} of {site}'s setup is already in {had}")

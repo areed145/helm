@@ -281,7 +281,7 @@ class HomeAssistantAdapter:
 
 
 def build_adapter(name: str, raw: dict[str, Any], finder: EntityFinder | None = None) -> Adapter:
-    opts = {k: v for k, v in raw.items() if k != "type"}
+    opts = {k: v for k, v in raw.items() if k not in ("type", "exercise")}  # who may use it is for the setups to go by
     kind = raw.get("type", "log")
     if kind == "log":
         return LogAdapter(name)

@@ -60,8 +60,21 @@ place: "site=northfield"              # what the site itself is in Lattice; latt
   doesn't answer for is refused. A thing of the node's own project that is at no site goes by the file's rules as before.
 - **`lattice.hierarchy` is the node's own project's.** Another goes by the hierarchy its ontology chooses.
 
-A role in the config file counts in every project, since it counts at every site. An adapter can be used by any site's
-routes, so give a project that isn't real only adapters that reach nothing real.
+A role in the config file counts in every project, since it counts at every site. An adapter can be used by any real site's
+routes.
+
+### A project that isn't real
+
+`exercise: true` in a setup says that its project is made up, for practice or for testing. Helm then refuses the setup unless
+
+- its `namespace` is one of its own: neither the node's, nor one that a real site's setup names, and
+- every adapter its routes name is marked in the node's file as one for exercises:
+
+```yaml
+adapters:
+  lake-ha: {type: homeassistant, ...}
+  sim: {type: log, exercise: true}      # the only kind that an exercise's routes may name
+```
 
 ## How it fits with what is there
 
