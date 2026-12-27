@@ -23,6 +23,7 @@ from .config import Config
 from .confirm import EVERY, LOOK, clock_s, judge, right, same_clock, seen, when
 from .db import Database, dumps, iso, loads, now, parse_time
 from .holds import Held, HoldStore, cause, new_hold, on
+from .measures import MOST_DAYS, Measures, measure
 from .models import ActorKind, Approval, Command, CommandState, Confirmation, ConfirmState, Expected, Hold, Offer, Owner
 from .policy import Policies, Policy, first, narrow, roles_at
 from .reach import LatticeNames, LatticeSites, SiteFinder
@@ -262,6 +263,14 @@ class HelmService:
             return [c for r in rows if (c := Command.model_validate(loads(r["body"]))).owner == owner][:limit]
         rows = self.db.query(sql + " ORDER BY created DESC LIMIT ?", [*args, limit])
         return [Command.model_validate(loads(r["body"])) for r in rows]
+
+    def measures(self, days: int = 7) -> Measures:
+        """How the commands asked for in the last ``days`` went."""
+        if not 1 <= days <= MOST_DAYS:
+            raise CommandError(f"days is from 1 to {MOST_DAYS}")
+        until = now()
+        rows = self.db.query("SELECT body FROM helm_commands WHERE created >= ?", (iso(until - timedelta(days=days)),))
+        return measure((Command.model_validate(loads(r["body"])) for r in rows), self.cfg.site, days, until)
 
     def roles_of(self, person: str) -> list[str]:
         self._catch_up()

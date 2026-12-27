@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field, model_validator
 from . import __version__
 from .config import Config
 from .db import Database
+from .measures import MOST_DAYS
 from .models import Command, CommandState, Hold
 from .node import make_bus, mount_basics
 from .service import CommandError, HelmService
@@ -160,6 +161,12 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
     async def me(who: Reader) -> dict[str, Any]:
         """Who this request is from, as Helm sees it. ``name`` is null when the token doesn't say."""
         return {"name": who.name, "kind": who.kind, "roles": who.roles or [], "may": sorted(who.may)}
+
+    @app.get("/api/measures", summary="How commands went")
+    async def measures(who: Reader, days: int = Query(7, ge=1, le=MOST_DAYS)) -> dict[str, Any]:
+        """The commands asked for in the last ``days``: what became of them, whether they were seen to work, and how long
+        approval took."""
+        return svc.measures(days).model_dump(mode="json")
 
     @app.get("/api/policies")
     async def policies(who: Reader) -> list[dict[str, Any]]:
