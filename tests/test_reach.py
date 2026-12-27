@@ -26,7 +26,7 @@ def lattice(req: httpx.Request) -> httpx.Response:
     target = req.url.path.removeprefix(f"{base}/entities/").removesuffix("/path")
     if target not in HOUSE:
         return httpx.Response(404, json={"error": "unknown entity"})
-    return httpx.Response(200, json={"paths": [[{"id": i} for i in [*reversed(HOUSE[target]), target]]]})
+    return httpx.Response(200, json={"id": target, "paths": [[{"id": i} for i in [*reversed(HOUSE[target]), target]]]})
 
 
 def heard(hewie: str) -> list[dict[str, Any]]:

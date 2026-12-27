@@ -87,16 +87,19 @@ Agents and services can do neither. A hold is on one of three things:
   window keeps running, so it expires on time. The hold ends when the command does. Whoever could approve the command can
   lift it, so not whoever asked for it.
 - **An entity.** Commands that wait can't be approved, and new ones are `blocked`, also those that need no approval. It
-  covers that Lattice id only, not what is inside or below it, unless it is [for work](#holds-for-work-on-equipment).
+  covers that one thing, not what is inside or below it, unless it is [for work](#holds-for-work-on-equipment). When Lattice
+  merges the thing into another, the hold is on that one. While Lattice doesn't answer, a hold on any thing stops every command.
 - **A site.** The same, for everything at the site. Helm finds a target's site in
   [Lattice](../reference/configuration.md). When it can't tell, a hold on any site stops the command.
 
 A hold on an entity or a site is lifted by someone with an `approvers` role in a policy that covers it. If those policies
-name no role, any person can. Each person's hold is their own: with two on the same thing, both have to be lifted.
+name no role, any person can. After a merge that is the policies for any of its ids. While Lattice doesn't answer it is the
+roles of every policy there. Each person's hold is their own: with two on the same thing, both have to be lifted.
 
 Lifting runs nothing. A command that waited still needs its approvals, and a blocked one has to be asked for again. A
 command already handed to its adapter can't be held. One that is caught while Helm makes its last checks is blocked, also
-when the new hold is on another site, because there is no time left to ask where the target is.
+when the new hold is on another site or another thing, because there is no time left to ask Lattice where the target is and what
+it was merged with.
 
 ### Holds for work on equipment
 

@@ -51,6 +51,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A hold on a thing follows it when Lattice merges it into another (#67). A command to the id it became was not held. While an entity is on
+  hold and Lattice doesn't answer, every command is held, as with a hold on a site.
 - A command that waited while its route changed is blocked, and has to be asked for again (#66). An approval still sent it to the adapter it
   had when it was asked for.
 - Every Helm on one database goes by a site's setup as it is now (#65). A running `helm mcp` kept the policies it started with, so after

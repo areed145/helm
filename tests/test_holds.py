@@ -11,9 +11,11 @@ from fastapi.testclient import TestClient
 
 from helm.app import create_app
 from helm.bus import MemoryBus
+from helm.config import LatticeConfig
 from helm.db import Database, now
 from helm.holds import Held
 from helm.models import Command, CommandState
+from helm.reach import LatticeSites
 from helm.service import CommandError, HelmService
 
 from .conftest import calls, config
@@ -184,3 +186,82 @@ async def test_an_approval_that_meets_a_new_hold_is_not_recorded(svc: HelmServic
     with pytest.raises(CommandError, match="on hold by cal"):
         await svc.approve(c.id, "bea")
     assert svc.get(c.id).approvals == [] and calls(svc) == []
+
+
+async def test_a_hold_on_a_thing_follows_it_when_it_is_merged() -> None:
+    now_is, down = {"ent_OLD": "ent_NEW"}, False
+
+    def lattice(req: httpx.Request) -> httpx.Response:
+        if down:
+            raise httpx.ConnectError("no route")
+        entity = req.url.path.removeprefix("/api/ns/house/entities/")
+        if req.url.path.endswith("/path"):  # there are two hierarchies, and none is asked for
+            return httpx.Response(400, json={"error": "say which hierarchy"})
+        if entity == "ent_UNKNOWN":
+            return httpx.Response(404, json={"error": "unknown entity"})
+        return httpx.Response(200, json={"id": now_is.get(entity, entity)})
+
+    finder = LatticeSites(LatticeConfig(url="http://lattice", namespace="house"), httpx.MockTransport(lattice))
+    svc = HelmService(config(), Database("memory"), MemoryBus("helm", "lake"), finder=finder)
+
+    async def ask(target: str) -> list[str]:
+        return (await svc.request(target, "light.turn_on", requested_by="cal")).reasons
+
+    hold = await svc.hold("bea", target="ent_OLD", reason="sparks")
+    assert await ask("ent_NEW") == ["ent_OLD is on hold by bea: sparks (ent_NEW is the same thing now)"]
+    assert await ask("ent_OLD") == ["ent_OLD is on hold by bea: sparks"]
+    assert await ask("ent_PORCH") == [] and await ask("ent_UNKNOWN") == []
+    down = True
+    [why] = await ask("ent_PORCH")
+    assert why == "ent_OLD is on hold by bea: sparks (and Helm can't tell whether ent_PORCH is the same thing)"
+    await svc.lift(hold.id, "adam", "fixed")
+    down = False
+    await svc.hold("bea", target="ent_NEW")
+    assert await ask("ent_OLD") == ["ent_NEW is on hold by bea (ent_OLD is the same thing now)"]
+    now_is.clear()  # the merge was undone
+    assert await ask("ent_OLD") == []
+
+
+class Merged:
+    """A pretend Lattice where ``ent_OLD`` was merged into ``ent_NEW``."""
+
+    down = False
+
+    async def current(self, entity: str) -> str:
+        if self.down:
+            raise OSError("no route")
+        return "ent_NEW" if entity == "ent_OLD" else entity
+
+    async def above(self, target: str) -> set[str]:
+        return {await self.current(target)}
+
+    async def site_of(self, target: str, sites: list[str]) -> str | None:
+        return "lake"
+
+
+async def test_a_hold_by_the_old_id_called_during_the_checks_stops_the_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    svc = HelmService(config(), Database("memory"), MemoryBus("helm", "lake"), finder=Merged())
+    checks = svc.policies.checks
+
+    async def slow(policy: Any, cmd: Command, at: Any, limited: bool) -> list[str]:
+        out = await checks(policy, cmd, at, limited)
+        if not svc.holds.active() and svc.commands():  # only once it is about to run
+            await svc.hold("cal", target="ent_OLD")
+        return out
+
+    monkeypatch.setattr(svc.policies, "checks", slow)
+    c = await svc.request("ent_NEW", "light.turn_on", requested_by="cal")
+    assert c.state is CommandState.BLOCKED and c.reasons == ["ent_OLD is on hold by cal"] and calls(svc) == []
+
+
+@pytest.mark.parametrize("down", [False, True])
+@pytest.mark.parametrize(("held", "ruled"), [("ent_OLD", "ent_NEW"), ("ent_NEW", "ent_OLD"), ("ent_OLD", "ent_N*")])
+async def test_lifting_a_hold_after_a_merge_takes_the_role_for_either_id(held: str, ruled: str, down: bool) -> None:
+    valve = {"name": "valve", "match": {"target": ruled}, "approvals": 1, "approvers": ["owners"]}
+    finder = Merged()
+    svc = HelmService(config(policies=[valve]), Database("memory"), MemoryBus("helm", "lake"), finder=finder)
+    hold = await svc.hold("bea", target=held)
+    finder.down = down
+    with pytest.raises(CommandError, match="needs one of the roles"):
+        await svc.lift(hold.id, "cal", "looks fine")
+    assert (await svc.lift(hold.id, "adam", "looks fine")).lifted_by == "adam"
