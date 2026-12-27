@@ -114,6 +114,12 @@ def build_server(svc: HelmService) -> Any:
         return svc.measures(days).model_dump(mode="json")
 
     @mcp.tool
+    async def catalog(target: str | None = None) -> list[dict[str, Any]]:
+        """The actions each kind of thing has, such as lockable.lock, with the values they take. With a target, only those
+        for it, each with what would stop it now. They can be previewed, and not requested yet."""
+        return svc.in_catalog() if target is None else await svc.catalog_for(target)
+
+    @mcp.tool
     async def actions_for(target: str) -> list[dict[str, Any]]:
         """What can be asked of one entity now, each with the approvals it needs and what would stop it."""
         return await svc.actions(target)

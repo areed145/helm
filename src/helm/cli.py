@@ -67,6 +67,28 @@ def _preview(cfg: Config, a: argparse.Namespace) -> None:
     print(json.dumps(asyncio.run(go()), indent=2))
 
 
+def _catalog(cfg: Config, a: argparse.Namespace) -> None:
+    from .app import build_service
+    from .catalog import CatalogError
+
+    async def go() -> list[dict[str, Any]]:
+        svc = build_service(cfg)
+        if a.target is None:
+            return svc.in_catalog()
+        with contextlib.suppress(Exception):  # what a thing is now is Relay's to say; without it the answer says so
+            await asyncio.wait_for(svc.bus.start(), 5)
+        try:
+            return await svc.catalog_for(a.target)
+        finally:
+            with contextlib.suppress(Exception):
+                await svc.bus.close()
+
+    try:
+        print(json.dumps(asyncio.run(go()), indent=2))
+    except CatalogError as e:
+        sys.exit(f"helm: {e}")
+
+
 def _verify(cfg: Config, a: argparse.Namespace) -> None:
     from .app import build_service
 
@@ -123,6 +145,8 @@ def main(argv: list[str] | None = None) -> None:
     pv.add_argument("target")
     pv.add_argument("action")
     pv.add_argument("params", nargs="?", help="JSON object")
+    ct = sub.add_parser("catalog", help="the actions each interface has, or those for one target")
+    ct.add_argument("target", nargs="?")
     sub.add_parser("verify", help="check the audit log's hash chain")
     sub.add_parser("demo", help="three commands through policies, approval and limits, in memory")
     a = p.parse_args(argv)
@@ -130,4 +154,5 @@ def main(argv: list[str] | None = None) -> None:
         cfg = load_config(a.config)
     except Exception as e:
         sys.exit(f"helm: {e}")
-    {None: _console, "serve": _serve, "mcp": _mcp, "preview": _preview, "verify": _verify, "demo": _demo}[a.cmd](cfg, a)
+    {None: _console, "serve": _serve, "mcp": _mcp, "preview": _preview, "catalog": _catalog, "verify": _verify,
+     "demo": _demo}[a.cmd](cfg, a)

@@ -1,0 +1,55 @@
+# The lake house's locks and lights by what they can do, whatever each one is: helm preview <id> lockable.lock
+# The adapter is "log", so nothing in the house changes. Lattice's home ontology has the interfaces (relay's
+# drill/freezer/lattice/home.yaml). For now the catalog's actions can be previewed and not asked for.
+site: lake
+store: "sqlite:///helm.db"
+relay: {enabled: false}                  # with Relay, a preview also knows whether a lock is jammed
+http: {port: 8102}
+roles: {adam: [owners]}
+lattice: {url: "http://127.0.0.1:8095", namespace: home, scheme: ha_site, hierarchy: location, token: "${LATTICE_TOKEN}"}
+
+catalog:
+  lockable:
+    label: Can be locked
+    actions:
+      lock:
+        label: Lock
+        needs: [{signal: locked, is: [unlocked, locked]}]       # not while it is jammed, nor when that isn't known
+        confirm: {signal: locked, value: locked}
+        calls: [{action: lock.lock}]
+      unlock:
+        label: Unlock
+        needs: [{signal: locked, is: [locked, unlocked]}]
+        confirm: {signal: locked, value: unlocked}
+        calls: [{action: lock.unlock}]
+  switchable:
+    label: Can be switched on and off
+    actions:
+      turn_on:
+        label: Turn on
+        confirm: {signal: power, value: "on"}
+        calls:                                                  # Home Assistant has one for each domain
+          - {action: light.turn_on, where: {domain: [light]}}
+          - {action: switch.turn_on, where: {domain: [switch]}}
+          - {action: fan.turn_on, where: {domain: [fan]}}
+      turn_off:
+        label: Turn off
+        confirm: {signal: power, value: "off"}
+        calls:
+          - {action: light.turn_off, where: {domain: [light]}}
+          - {action: switch.turn_off, where: {domain: [switch]}}
+          - {action: fan.turn_off, where: {domain: [fan]}}
+
+adapters:
+  house: {type: log}
+routes:
+  - {match: {action: "*"}, adapter: house}
+
+policies:                                # a policy fits by the catalog's name or by its call's, so lock.* would do too
+  - name: locks
+    match: {action: "lockable.*"}
+    approvals: 1
+    approvers: [owners]
+    expires: 15m
+  - name: lights
+    match: {action: "light.*"}

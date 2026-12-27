@@ -44,7 +44,7 @@ class Match(BaseModel):
 
     def fits(self, cmd: Command) -> bool:
         """Whether this is about a command. One whose site isn't known fits too: see ``first``."""
-        return (fnmatchcase(cmd.action, self.action) and fnmatchcase(cmd.target, self.target)
+        return (any(fnmatchcase(name, self.action) for name in cmd.names) and fnmatchcase(cmd.target, self.target)
                 and (self.site is None or cmd.site is None or cmd.site == self.site))
 
     def unsure(self, cmd: Command) -> bool:

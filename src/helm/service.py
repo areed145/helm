@@ -22,8 +22,10 @@ from relay import new_id
 from .adapters import Adapter, AdapterError, NotKnown, build_adapter
 from .audit import AuditLog
 from .bus import Bus, Outbox
+from .catalog import Catalog, CatalogAction, CatalogError, LatticeThings, Thing, ThingFinder
 from .config import Config
 from .confirm import EVERY, LOOK, clock_s, judge, right, same_clock, seen, when
+from .confirm import same as same_value
 from .db import Database, dumps, iso, loads, now, parse_time
 from .holds import Held, HoldStore, cause, new_hold, on
 from .measures import MOST_DAYS, Measures, measure
@@ -86,7 +88,7 @@ def _same(name: str, name_id: str | None, other: str, other_id: str | None) -> b
 
 class HelmService:
     def __init__(self, cfg: Config, db: Database, bus: Bus, adapters: dict[str, Adapter] | None = None,
-                 finder: SiteFinder | None = None) -> None:
+                 finder: SiteFinder | None = None, things: ThingFinder | None = None) -> None:
         self.file = self.cfg = cfg  # what the node's file says, and that with every site's setup added
         self.db = db
         self.bus = bus
@@ -100,6 +102,8 @@ class HelmService:
         names = LatticeNames(cfg.lattice) if cfg.lattice else None
         self.adapters: dict[str, Adapter] = adapters if adapters is not None else {
             name: build_adapter(name, raw, names) for name, raw in cfg.adapters.items()}
+        self.things = things or (LatticeThings(cfg.lattice) if cfg.lattice else None)
+        self.catalog = Catalog(cfg.catalog)
         for r in cfg.routes:
             if r.adapter not in self.adapters:
                 raise ValueError(f"route to unknown adapter {r.adapter!r}")
@@ -339,6 +343,9 @@ class HelmService:
                         limited: bool = True) -> tuple[Policy | None, list[str]]:
         self._catch_up()
         reasons = list((held or await self.held(cmd)).reasons)
+        if cmd.call is None and self.catalog.covers(cmd.action):  # so every request ends here, whatever a policy says
+            reasons.append(self._only_previewed(cmd.action))
+            return None, reasons
         policy, unsure = first(self.policies.policies, cmd)
         if unsure or first(self.cfg.routes, cmd)[1]:
             reasons.append(f"can't tell which site {cmd.target} is at, so nor which site's rules it goes by")
@@ -352,7 +359,7 @@ class HelmService:
         if policy.max_per_hour is not None:  # by when each started: one can wait for its approval longer than an hour
             row = self.db.one("SELECT COUNT(*) AS n FROM helm_commands c JOIN helm_audit a ON a.command_id = c.id "
                               "WHERE c.target = ? AND c.action = ? AND a.event = 'started' AND a.at >= ?",
-                              (cmd.target, cmd.action, iso(at - timedelta(hours=1))))
+                              (cmd.target, cmd.call or cmd.action, iso(at - timedelta(hours=1))))
             if row and int(row["n"]) >= policy.max_per_hour:
                 reasons.append(f"more than {policy.max_per_hour} per hour on {cmd.target}")
         return policy, reasons
@@ -367,19 +374,20 @@ class HelmService:
 
     def _new(self, target: str, action: str, params: dict[str, Any] | None, requested_by: str, reason: str,
              case_id: str | None, correlation: str | None, requested_by_id: str | None = None,
-             site: str | None = None) -> Command:
+             site: str | None = None, call: str | None = None) -> Command:
         t = now()
         cmd = Command(id=f"cmd_{new_id()}", target=target, action=action, params=dict(params or {}),
                       requested_by=requested_by, requested_by_id=requested_by_id, reason=reason, case_id=case_id,
-                      correlation=correlation, site=site, created=t, updated=t)
-        cmd.adapter = self._route(cmd)
+                      correlation=correlation, site=site, call=call, created=t, updated=t)
+        if call or not self.catalog.covers(action):
+            cmd.adapter = self._route(cmd)
         return cmd
 
     async def preview(self, target: str, action: str, params: dict[str, Any] | None = None, *,
                       requested_by: str = "api") -> dict[str, Any]:
         """A dry run: what policy applies, what would stop it, and what the adapter would send. Nothing changes."""
         cmd = self._new(target, action, params, requested_by, "", None, None, site=await self._where(target))
-        out = await self._foresee(cmd)
+        out = await (self._foresee_catalog(cmd) if self.catalog.covers(action) else self._foresee(cmd))
         self.audit.append(cmd.id, requested_by, "previewed", {"target": target, "action": action,
                                                               "params": cmd.params, "reasons": out["reasons"]})
         return out
@@ -390,7 +398,7 @@ class HelmService:
         expected: Expected | None = None
         if cmd.adapter:
             try:
-                would = await self.adapters[cmd.adapter].dry_run(cmd)
+                would = await self.adapters[cmd.adapter].dry_run(cmd.model_copy(update={"action": cmd.call or cmd.action}))
                 expected = self._expected(policy, cmd.params, would)
             except AdapterError as e:
                 reasons.append(str(e))
@@ -398,6 +406,118 @@ class HelmService:
                 "approvals_needed": policy.approvals if policy else None,
                 "own_approval": bool(policy and cmd.target in policy.own_approval), "adapter": cmd.adapter, "would": would,
                 "expected": expected.model_dump(mode="json") if expected else None}
+
+    # -- the catalog -----------------------------------------------------------------------------------------
+    def _only_previewed(self, action: str) -> str:
+        """Why a catalog action isn't carried out: there is none of that name, or it is one that can only be previewed for now."""
+        try:
+            self.catalog.find(action)
+        except CatalogError as e:
+            return str(e)
+        return f"{action} is from the catalog, whose actions can only be previewed for now"
+
+    async def _thing(self, target: str) -> Thing:
+        if self.things is None:
+            raise CatalogError("there is no lattice in the config to ask what it can do")
+        return await self.things.thing(target)
+
+    async def _unmet(self, action: str, found: CatalogAction, thing: Thing) -> list[str]:
+        """The preconditions that don't hold now. One that can't be read doesn't."""
+        out, interface = [], action.partition(".")[0]
+        for need in found.needs:
+            wants = f"{action} needs {need.signal} to be {' or '.join(map(str, need.is_))}"
+            by = thing.gives(interface, need.signal)
+            if by is None:
+                out.append(f"{wants}, and Lattice has no one thing that gives it for {thing.name or thing.id}")
+                continue
+            try:
+                states = await asyncio.wait_for(self.bus.state(by), LOOK)
+            except Exception as e:
+                out.append(f"{wants}, and Relay did not answer ({type(e).__name__})")
+                continue
+            value = seen(states or [], Expected())
+            if value is None:
+                out.append(f"{wants}, and Relay has no one last value of it")
+            elif value.get("quality") == "bad":
+                out.append(f"{wants}, and its last value is bad")
+            elif not any(same_value(value["value"], v) for v in need.is_):
+                out.append(f"{wants}, and it is {value['value']}")
+        return out
+
+    def _effect(self, policy: Policy | None, cmd: Command, found: CatalogAction, thing: Thing,
+                adapters: dict[str, Any] | None) -> dict[str, Any] | None:
+        """What should be seen: the policy's own witness, or else the catalog's signal, or else what the adapter expects."""
+        want = found.confirm
+        if want is None or policy is None or not policy.confirm or policy.confirm.component:
+            return adapters
+        by = thing.gives(cmd.action.partition(".")[0], want.signal)
+        if by is None:
+            return adapters
+        expected = Expected(value=cmd.params.get(want.param) if want.param else want.value,
+                            tolerance=policy.confirm.tolerance or want.tolerance)
+        return expected.model_dump(mode="json") | {"entity": by, "signal": want.signal}
+
+    async def _foresee_catalog(self, cmd: Command, thing: Thing | None = None) -> dict[str, Any]:
+        """A preview of a catalog action: what a preview says of its call, with what the catalog asks besides."""
+        try:
+            found = self.catalog.find(cmd.action)
+            thing = thing or await self._thing(cmd.target)
+            call = self.catalog.call(cmd.action, thing)
+        except CatalogError as e:
+            return {"allowed": False, "reasons": [*(await self.held(cmd)).reasons, str(e)], "policy": None,
+                    "approvals_needed": None, "own_approval": False, "adapter": None, "would": None, "expected": None,
+                    "call": None}
+        cmd = cmd.model_copy(update={"call": call})
+        cmd.adapter = self._route(cmd)
+        wrong = found.misfits(cmd.params) + await self._unmet(cmd.action, found, thing)
+        out = await self._foresee(cmd)
+        policy, _ = first(self.policies.policies, cmd)
+        reasons = list(dict.fromkeys([*out["reasons"], *wrong]))  # the policy may say that the same value is missing
+        return out | {"allowed": not reasons, "reasons": reasons, "call": call,
+                      "expected": self._effect(policy, cmd, found, thing, out["expected"])}
+
+    def in_catalog(self) -> list[dict[str, Any]]:
+        """Every action the catalog has, as it is configured."""
+        return [{"action": f"{name}.{verb}", "interface": name, "interface_label": spec.label or name}
+                | act.model_dump(mode="json", by_alias=True) | {"label": act.label or verb}
+                for name, spec in self.catalog.interfaces.items() for verb, act in spec.actions.items()]
+
+    async def catalog_for(self, target: str, by: str = "", roles: list[str] | None = None) -> list[dict[str, Any]]:
+        """The catalog's actions for one target, each with what a preview says of it for ``by`` and the values it takes. Nothing
+        changes, and nothing goes in the audit log. ``CatalogError`` when Lattice can't say what the target is."""
+        if not self.catalog.interfaces:
+            return []
+        thing, site = await self._thing(target), await self._where(target)
+        have = roles_at(roles if roles is not None else self.roles_of(by), site)
+        person = bool(by.strip()) and ActorKind.of(by) is ActorKind.PERSON
+        out = []
+        for name, spec in self.catalog.interfaces.items():
+            for verb, act in spec.actions.items() if name in thing.interfaces else ():
+                cmd = self._new(target, f"{name}.{verb}", None, "api", "", None, None, site=site)
+                said = await self._foresee_catalog(cmd, thing) if not act.params else await self._ask_catalog(cmd, act, thing)
+                policy = next((p for p in self.policies.policies if p.name == said["policy"]), None)
+                said["own_approval"] = said["own_approval"] and person and bool(policy and have & set(policy.approvers))
+                out.append({"action": cmd.action, "label": act.label or verb, "description": act.description, "params": []}
+                           | {k: v for k, v in said.items() if k not in ("would", "adapter", "call")})
+        return out
+
+    async def _ask_catalog(self, cmd: Command, act: CatalogAction, thing: Thing) -> dict[str, Any]:
+        """As ``_ask``, for a catalog action that takes values: what is in its way whatever they are, and what they may be."""
+        try:
+            cmd = cmd.model_copy(update={"call": self.catalog.call(cmd.action, thing)})
+        except CatalogError as e:
+            return {"allowed": False, "reasons": [str(e)], "policy": None, "approvals_needed": None, "own_approval": False,
+                    "expected": None}
+        cmd.adapter = self._route(cmd)
+        policy, _ = first(self.policies.policies, cmd)
+        params, more = act.asks(policy.limits if policy else None)
+        out = await self._ask(cmd, Offer(action=cmd.action, params=params))
+        reasons = out["reasons"] + await self._unmet(cmd.action, act, thing)
+        for p, mine, extra in zip(out["params"], params, more, strict=True):
+            if mine.allowed is not None:  # what both the catalog and the policy allow
+                p["allowed"] = [v for v in mine.allowed if p["allowed"] is None or v in p["allowed"]]
+            p.update(extra)
+        return out | {"allowed": not reasons, "reasons": reasons}
 
     async def _ask(self, cmd: Command, offer: Offer) -> dict[str, Any]:
         """What a preview would say of an action that still needs its values, and what those may be."""

@@ -22,4 +22,5 @@ Every arrow writes an audit row and a `control.<site>.command.*` event.
 - [Commands](commands.md): states, approvals, expiry.
 - [Policies](policies.md): matching, limits, interlocks, rate limits, dry runs.
 - [Adapters](adapters.md): the only code that touches equipment.
+- [The catalog](catalog.md): actions by what a thing can do, whatever system it is on.
 - [The audit log](audit.md): the hash chain and how to check it.

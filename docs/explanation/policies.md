@@ -1,7 +1,7 @@
 # Policies
 
 Policies are an ordered list. The **first** whose `match` fits a command decides; a command no policy matches is
-blocked. Patterns are shell-style (`*`, `?`) on `action` and `target`.
+blocked. Patterns are shell-style (`*`, `?`) on `action` and `target`. An action from the [catalog](catalog.md) is fitted by its own name or its call's.
 
 ```yaml
 policies:

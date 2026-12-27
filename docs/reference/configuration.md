@@ -1,7 +1,7 @@
 # Configuration
 
 One YAML file per node (`-c` or `$HELM_CONFIG`), then `HELM_*` environment variables. `examples/helm.local.yaml` is a
-complete example. Policies, routes and roles can also come over the API, a site at a time, without a restart: see
+complete example, and `examples/helm.home.yaml` one with a catalog. Policies, routes and roles can also come over the API, a site at a time, without a restart: see
 [Set up a site](../how-to/set-up-a-site.md).
 
 ```yaml
@@ -39,6 +39,8 @@ lattice:                                 # asked which site a target is at, by t
   scheme: ha_site                        # the identifier that names a site entity with Relay's site name (default: site)
   hierarchy: location                    # leads up to the site, and says what is part of equipment on hold for work (default: the ontology's own)
   token: "${LATTICE_TOKEN}"
+catalog:                                 # the actions of each Lattice interface; needs lattice. See The catalog
+  lockable: {actions: {lock: {confirm: {signal: locked, value: locked}, calls: [{action: lock.lock}]}}}
 ```
 
 ## Who is calling

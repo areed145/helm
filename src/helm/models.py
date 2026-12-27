@@ -130,6 +130,8 @@ class Command(BaseModel):
     id: str
     target: str = Field(description="The Lattice entity id the command acts on")
     action: str = Field(description="What to do, such as 'light.turn_on' or 'valve.set_position'")
+    # the adapter's own action that carries out one from the catalog; only while it is previewed, so it isn't kept or shown
+    call: str | None = Field(None, exclude=True)
     params: dict[str, Any] = Field(default_factory=dict)
     requested_by: str
     requested_by_id: str | None = Field(None, description="The sign-in provider's id for a person who signed in")
@@ -157,6 +159,11 @@ class Command(BaseModel):
     created: datetime
     updated: datetime
     expires: datetime | None = None
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        """What rules can know its action by. A rule for ``lock.*`` holds for ``lockable.lock`` too, when that is its call."""
+        return (self.action, self.call) if self.call else (self.action,)
 
     @model_validator(mode="after")
     def _owned(self) -> Command:
