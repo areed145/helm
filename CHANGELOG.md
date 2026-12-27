@@ -49,6 +49,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Every Helm on one database goes by a site's setup as it is now (#65). A running `helm mcp` kept the policies it started with, so after
+  `helm serve` was given a stricter setup, or had one taken away, an agent could still run what the old one allowed.
 - `max_per_hour` counts from when a command ran, not from when it was asked for (#64). One that waited long for its approval was not
   counted, so another could run right after it.
 - Helm won't start with a secret such as `"p-${NAME}"` or `"${NAME:-}"` (areed145/relay#231). A variable has to be the whole

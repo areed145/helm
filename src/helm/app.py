@@ -161,7 +161,7 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
 
     @app.get("/api/policies")
     async def policies(who: Reader) -> list[dict[str, Any]]:
-        return [p.model_dump(mode="json") for p in svc.policies.policies]
+        return [p.model_dump(mode="json") for p in svc.in_force()]
 
     @app.get("/api/setups", summary="What each site adds to this node")
     async def setups(who: Reader) -> list[dict[str, Any]]:
