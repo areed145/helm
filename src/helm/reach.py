@@ -20,6 +20,7 @@ link, so it is always reachable.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 from typing import Any, Protocol
 from urllib.parse import quote
@@ -49,7 +50,38 @@ class LatticeConfig(Model):
         return env(v) or ""
 
 
+class Projects:
+    """The namespaces of Lattice that this node's things are in: its own, and those that sites' setups name. An id says
+    nothing about which one it is in, so each is asked, but only when there is more than one."""
+
+    def __init__(self, own: str = "") -> None:
+        self.own = own
+        self.others: dict[str, str] = {}  # each site that is in another project, and its namespace
+        self.places: dict[str, str] = {}  # what a site's setup says is the site itself: ``site=pad7``
+
+    def of_site(self, site: str) -> str:
+        return self.others.get(site, self.own)
+
+    async def of_target(self, http: httpx.AsyncClient, root: str, target: str) -> str:
+        """The one namespace that has a target, or ``NotKnown``: one that several have could be either thing."""
+        if not self.others:
+            return self.own
+        names = list(dict.fromkeys([self.own, *self.others.values()]))
+        got = await asyncio.gather(*(http.get(f"{root}/api/ns/{n}/entities/{quote(target, safe='')}") for n in names))
+        for r in got:
+            if r.status_code != 404:
+                r.raise_for_status()
+        have = [n for n, r in zip(names, got, strict=True) if r.status_code != 404]
+        if len(have) != 1:
+            raise NotKnown(f"Lattice has {target} in {' and '.join(have)}" if have else f"Lattice doesn't know {target}")
+        return have[0]
+
+
 class SiteFinder(Protocol):
+    async def project_of(self, target: str) -> str:
+        """The namespace a target is in. Raise ``NotKnown`` when that isn't known for sure."""
+        ...
+
     async def site_of(self, target: str, sites: list[str]) -> str | None:
         """Which of ``sites`` the target is at, or ``None`` when that isn't known."""
         ...
@@ -70,20 +102,32 @@ class LatticeSites:
     """Finds a target's site, and what it is part of, by walking up from it in Lattice. Where a thing is can change, so
     nothing is cached."""
 
-    def __init__(self, cfg: LatticeConfig, transport: httpx.AsyncBaseTransport | None = None) -> None:
+    def __init__(self, cfg: LatticeConfig, transport: httpx.AsyncBaseTransport | None = None,
+                 projects: Projects | None = None) -> None:
         self.cfg = cfg
+        self.root = cfg.url.rstrip("/")
+        self.projects = projects or Projects(cfg.namespace)
         self.transport = transport
         self._tls = httpx.create_ssl_context()  # slow to make, and a list of held commands asks many times
 
     def _http(self) -> httpx.AsyncClient:
-        return httpx.AsyncClient(base_url=f"{self.cfg.url.rstrip('/')}/api/ns/{self.cfg.namespace}",
-                                 headers={"Authorization": f"Bearer {self.cfg.token}"} if self.cfg.token else {},
+        return httpx.AsyncClient(headers={"Authorization": f"Bearer {self.cfg.token}"} if self.cfg.token else {},
                                  timeout=self.cfg.timeout, transport=self.transport, verify=self._tls)
 
-    async def _paths(self, http: httpx.AsyncClient, target: str) -> list[list[dict[str, Any]]]:
+    async def _in(self, http: httpx.AsyncClient, target: str) -> tuple[str, str]:
+        """The namespace a target is in, and its address."""
+        ns = await self.projects.of_target(http, self.root, target)
+        return ns, f"{self.root}/api/ns/{ns}"
+
+    async def project_of(self, target: str) -> str:
+        async with self._http() as http:
+            return (await self._in(http, target))[0]
+
+    async def _paths(self, http: httpx.AsyncClient, ns: str, base: str, target: str) -> list[list[dict[str, Any]]]:
         """Every way up from a target, each from the top down to it."""
-        params = {"hierarchy": self.cfg.hierarchy} if self.cfg.hierarchy else {}
-        r = await http.get(f"/entities/{quote(target, safe='')}/path", params=params)
+        # another project's ontology has its own hierarchies, and says which one it goes by
+        params = {"hierarchy": self.cfg.hierarchy} if self.cfg.hierarchy and ns == self.projects.own else {}
+        r = await http.get(f"{base}/entities/{quote(target, safe='')}/path", params=params)
         if r.status_code == 404:
             raise NotKnown(f"Lattice doesn't know {target}")
         r.raise_for_status()
@@ -91,7 +135,8 @@ class LatticeSites:
 
     async def current(self, entity: str) -> str:
         async with self._http() as http:
-            r = await http.get(f"/entities/{quote(entity, safe='')}")
+            _, base = await self._in(http, entity)
+            r = await http.get(f"{base}/entities/{quote(entity, safe='')}")
         if r.status_code == 404:
             raise NotKnown(f"Lattice doesn't know {entity}")
         r.raise_for_status()
@@ -99,17 +144,20 @@ class LatticeSites:
 
     async def above(self, target: str) -> set[str]:
         async with self._http() as http:
-            paths = await self._paths(http, target)
+            paths = await self._paths(http, *(await self._in(http, target)), target)
         if len(paths) >= MOST_PATHS:
             raise NotKnown(f"{target} is part of too many things to follow them all")
         return {str(step["id"]) for path in paths for step in path}
 
     async def site_of(self, target: str, sites: list[str]) -> str | None:
         async with self._http() as http:
-            above = {step["id"] for path in await self._paths(http, target) for step in path}
+            ns, base = await self._in(http, target)
+            above = {step["id"] for path in await self._paths(http, ns, base, target) for step in path}
             at = []
             for site in sites:
-                r = await http.get("/lookup", params={"ref": f"{self.cfg.scheme}={site}"})
+                if self.projects.of_site(site) != ns:  # whatever this namespace calls by its name is something else
+                    continue
+                r = await http.get(f"{base}/lookup", params={"ref": self.projects.places.get(site, f"{self.cfg.scheme}={site}")})
                 r.raise_for_status()
                 if above & set(r.json()["entities"]):
                     at.append(site)
@@ -119,14 +167,17 @@ class LatticeSites:
 class LatticeNames:
     """Finds what another system calls a target, from the target's identifiers in Lattice (``ha_entity=lake/light.porch``)."""
 
-    def __init__(self, cfg: LatticeConfig, transport: httpx.AsyncBaseTransport | None = None) -> None:
+    def __init__(self, cfg: LatticeConfig, transport: httpx.AsyncBaseTransport | None = None,
+                 projects: Projects | None = None) -> None:
         self.cfg = cfg
+        self.projects = projects or Projects(cfg.namespace)
         self.transport = transport
 
     async def name_of(self, target: str, scheme: str, site: str) -> str:
         headers = {"Authorization": f"Bearer {self.cfg.token}"} if self.cfg.token else {}
         async with httpx.AsyncClient(headers=headers, timeout=self.cfg.timeout, transport=self.transport) as http:
-            base = f"{self.cfg.url.rstrip('/')}/api/ns/{self.cfg.namespace}"
+            root = self.cfg.url.rstrip("/")
+            base = f"{root}/api/ns/{await self.projects.of_target(http, root, target)}"
             r = await http.get(f"{base}/entities/{quote(target, safe='')}")
             if r.status_code == 404:
                 raise NotKnown("Lattice doesn't know it")

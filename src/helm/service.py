@@ -31,7 +31,7 @@ from .holds import Held, HoldStore, cause, new_hold, on
 from .measures import MOST_DAYS, Measures, measure
 from .models import ActorKind, Approval, Command, CommandState, Confirmation, ConfirmState, Expected, Hold, Offer, Owner, Param
 from .policy import Limit, Policies, Policy, first, narrow, roles_at
-from .reach import LatticeNames, LatticeSites, SiteFinder
+from .reach import LatticeNames, LatticeSites, Projects, SiteFinder
 from .settings import TOKEN, parse_duration
 from .setups import Plan, Running, Setup, SetupStore, Stored, merge, warnings
 
@@ -98,11 +98,12 @@ class HelmService:
         self.holds = HoldStore(db)
         self.audit = AuditLog(db)
         self.outbox = Outbox(db, bus, domain="control")
-        self.finder = finder or (LatticeSites(cfg.lattice) if cfg.lattice else None)
-        names = LatticeNames(cfg.lattice) if cfg.lattice else None
+        self.projects = Projects(cfg.lattice.namespace if cfg.lattice else "")
+        self.finder = finder or (LatticeSites(cfg.lattice, projects=self.projects) if cfg.lattice else None)
+        names = LatticeNames(cfg.lattice, projects=self.projects) if cfg.lattice else None
         self.adapters: dict[str, Adapter] = adapters if adapters is not None else {
             name: build_adapter(name, raw, names) for name, raw in cfg.adapters.items()}
-        self.targets = targets or (LatticeTargets(cfg.lattice) if cfg.lattice else None)
+        self.targets = targets or (LatticeTargets(cfg.lattice, projects=self.projects) if cfg.lattice else None)
         self.catalog = Catalog(cfg.catalog)
         for name, adapter in self.adapters.items():
             if taken := sorted(set(cfg.catalog) & set(getattr(adapter, "domains", ()))):
@@ -189,7 +190,7 @@ class HelmService:
 
     # -- what each site adds ---------------------------------------------------------------------------------
     def _run_by(self, setups: dict[str, Setup]) -> Running:
-        return Running(merge(self.file, setups, list(self.adapters)), self.bus, self.finder)
+        return Running(merge(self.file, setups, list(self.adapters), frozenset(self.projects.others)), self.bus, self.finder)
 
     def _catch_up(self) -> None:
         """Go by the setups as they are stored now. Another Helm on this database, such as ``helm mcp`` beside ``helm serve``,
@@ -197,6 +198,10 @@ class HelmService:
         rows = self.setups.rows()
         if rows == self._read:
             return
+        # also of a setup that is left out: the node's own rules must not decide for its site meanwhile
+        self.projects.others = {str(r["site"]): str(ns) for r in rows
+                                if (ns := r["body"].get("namespace")) and ns != self.projects.own}
+        self.projects.places = {str(r["site"]): str(p) for r in rows if (p := r["body"].get("place"))}
         sound, left = self._sound(rows)
         run = self._run_by(sound)
         self.cfg, self.policies, self.left_out, self._read = run.cfg, run.policies, left, rows
@@ -315,9 +320,9 @@ class HelmService:
 
     @property
     def _by_site(self) -> bool:
-        """Whether anything here depends on where a target is: a rule for one site, or a role held at one."""
+        """Whether anything here depends on where a target is: a rule for one site, a role held at one, or another project."""
         roles = [*self.cfg.roles.values(), *(self.cfg.sign_in.roles.values() if self.cfg.sign_in else ())]
-        return bool(self._named()) or any("@" in r for have in roles for r in have)
+        return bool(self._named() or self.projects.others) or any("@" in r for have in roles for r in have)
 
     async def _site(self, cmd: Command) -> str | None:
         """The site a waiting command is about. One asked for before a rule here was for one site has none of its own."""
@@ -343,6 +348,16 @@ class HelmService:
             return None
         return self.cfg.site if heard | await self._sites() == {self.cfg.site} else None
 
+    async def _ours(self, target: str) -> bool:
+        """Whether a target whose site isn't known is at least in the node's own project, so that the file's rules may decide."""
+        if not self.projects.others:
+            return True
+        try:
+            return self.finder is not None and await self.finder.project_of(target) == self.projects.own
+        except Exception as e:
+            log.warning("can't tell which project %s is in (%s), so it is refused", target, e or type(e).__name__)
+            return False
+
     async def _evaluate(self, cmd: Command, at: datetime, held: Held | None = None,
                         limited: bool = True) -> tuple[Policy | None, list[str]]:
         self._catch_up()
@@ -353,6 +368,9 @@ class HelmService:
         policy, unsure = first(self.policies.policies, cmd)
         if unsure or first(self.cfg.routes, cmd)[1]:
             reasons.append(f"can't tell which site {cmd.target} is at, so nor which site's rules it goes by")
+            return None, reasons
+        if cmd.site is None and not await self._ours(cmd.target):
+            reasons.append(f"can't tell that {cmd.target} is this node's own, so nor whose rules it goes by")
             return None, reasons
         if cmd.adapter is None:
             reasons.append(f"no adapter handles {cmd.action} on {cmd.target}")
@@ -371,10 +389,11 @@ class HelmService:
     def _event(self, cmd: Command, event: str, actor: str, eid: str | None = None, causation: str | None = None,
                **detail: Any) -> str:
         self.audit.append(cmd.id, actor, event, detail)
-        return self.outbox.record(f"command.{event}", cmd.id,
-                           {"command_id": cmd.id, "target": cmd.target, "action": cmd.action, "state": cmd.state.value,
-                            **detail}, entities=[cmd.target], correlation=cmd.correlation, actor=actor, eid=eid,
-                                  causation=causation)
+        about: dict[str, Any] = {"command_id": cmd.id, "target": cmd.target, "action": cmd.action, "state": cmd.state.value}
+        if cmd.site:  # Relay's subject names only where Helm runs
+            about["site"] = cmd.site
+        return self.outbox.record(f"command.{event}", cmd.id, about | detail, entities=[cmd.target],
+                                  correlation=cmd.correlation, actor=actor, eid=eid, causation=causation)
 
     def _new(self, target: str, action: str, params: dict[str, Any] | None, requested_by: str, reason: str,
              case_id: str | None, correlation: str | None, requested_by_id: str | None = None,
@@ -1167,7 +1186,7 @@ class HelmService:
                     raise CommandError(f"{hold.by} is working on {hold.target}, so it is theirs to lift. If they can't, make "
                                        "sure that nobody is at the equipment, and then override it")
                 hold.overridden = hold.for_work
-                here = [p for p in self.in_force() if site is None or p.match.site in (None, site)]
+                here = [p for p in self.in_force() if site is None or p.match.about(site)]
                 need = sorted({r for p in here for r in p.approvers
                                if hold.site or not sure or any(fnmatchcase(n, p.match.target) for n in names)})
                 if hold.for_work and not need:  # its parts can have policies that the equipment itself has not

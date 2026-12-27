@@ -12,6 +12,10 @@ A site's setup is about that site only: its policies and routes fit targets that
 those. Roles are kept as ``owner@hewie``, which is ``owner`` at hewie and nothing elsewhere. A target whose site can't be told is
 refused where a site's rule would have decided.
 
+``namespace`` says which project the site is part of: the namespace in Lattice that has its things, ``lattice.namespace`` when
+left out, and ``place`` what the site itself is there (``site=pad7``). The file's own rules are for the node's own project, so a
+target of another goes by its site's rules or is refused (areed145/relay#452).
+
 The node's file comes first, then the sites in the order they first came. The first policy that fits decides, so a setup
 can allow what was refused so far, but never loosen a policy that is already here. Adapters stay in the file: they hold
 the addresses and secrets of equipment.
@@ -48,6 +52,14 @@ class SetupError(ValueError):
 class Setup(Model):
     """What one site adds, in the config file's own shape."""
 
+    namespace: str | None = Field(
+        None, min_length=1, description="The namespace in Lattice with the site's things; the node's when left out"
+    )
+    place: str | None = Field(
+        None,
+        pattern=r"^[^=\s]+=\S.*$",
+        description="What the site itself is in Lattice, as scheme=value; `lattice.scheme` with the site's name when left out",
+    )
     policies: list[Policy] = Field(default_factory=list)
     routes: list[Route] = Field(default_factory=list)
     roles: dict[str, list[str]] = Field(default_factory=dict)
@@ -101,10 +113,12 @@ def _here(match: Match, site: str, what: str) -> Match:
     return match.model_copy(update={"site": site})
 
 
-def merge(file: Config, setups: dict[str, Setup], adapters: list[str]) -> Config:
-    """The file's configuration with each site's setup after it, or ``SetupError`` naming what doesn't fit."""
+def merge(file: Config, setups: dict[str, Setup], adapters: list[str], apart: frozenset[str] = frozenset()) -> Config:
+    """The file's configuration with each site's setup after it, or ``SetupError`` naming what doesn't fit. The file's rules
+    aren't about the sites ``apart``: those are in other projects."""
     owners = {p.name: "this node's config file" for p in file.policies}
-    policies, routes = list(file.policies), list(file.routes)
+    policies = [p.model_copy(update={"match": p.match.apart_from(apart)}) for p in file.policies]
+    routes = [r.model_copy(update={"match": r.match.apart_from(apart)}) for r in file.routes]
     roles = {p: list(r) for p, r in file.roles.items()}
     for site, s in setups.items():
         for p in s.policies:
