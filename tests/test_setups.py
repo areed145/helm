@@ -275,3 +275,38 @@ def test_only_a_caller_given_it_by_name_may_set_up() -> None:
 def test_an_agent_can_never_be_given_it() -> None:
     with pytest.raises(ValueError, match="agent"):
         bare(http={"callers": [{"name": "agent:seer", "token": "t", "may": ["request", "setup"]}]})
+
+
+async def test_two_helms_on_one_database_go_by_the_same_setup() -> None:
+    db = Database("memory")
+    serve, mcp = node(db=db), node(db=db)  # as ``helm serve`` and ``helm mcp`` are
+    free = {"policies": [{"name": "pumps", "match": {"action": "pump.*"}}]}
+    serve.set_up("hewie", setup(**free), "adam")
+    assert (await mcp.request("ent_P", "pump.start", requested_by="agent:seer")).state == "succeeded"
+    serve.set_up("hewie", setup(), "adam")  # now it takes a yes
+    assert not (await mcp.preview("ent_P", "pump.start"))["approvals_needed"] == 0
+    waits = await mcp.request("ent_P", "pump.start", requested_by="agent:seer")
+    assert waits.state == "pending" and mcp.roles_of("adam") == ["owner@hewie"]
+    serve.take_down("hewie", "adam")
+    assert (await mcp.request("ent_P", "pump.start", requested_by="agent:seer")).state == "blocked"
+    assert mcp.roles_of("adam") == [] and len(calls(mcp)) == 1
+
+
+async def test_a_setup_changed_elsewhere_counts_when_a_command_is_approved() -> None:
+    db = Database("memory")
+    one, other = node(db=db), node(db=db)
+    one.set_up("hewie", setup(), "adam")
+    asked = await other.request("ent_P", "pump.start", requested_by="bea")
+    one.set_up("hewie", setup(policies=[HEWIE["policies"][0] | {"interlocks": [{"type": "lockout", "reason": "work"}]}]), "adam")
+    done = await other.approve(asked.id, "adam")
+    assert done.state == "blocked" and done.reasons == ["work"] and calls(other) == []
+
+
+async def test_lifting_a_site_hold_takes_the_role_a_setup_elsewhere_names() -> None:
+    db = Database("memory")
+    one, other = node(db=db), node(db=db)
+    one.set_up("hewie", setup(), "adam")
+    hold = await one.hold("bea", site="hewie")
+    with pytest.raises(CommandError, match="needs one of the roles"):
+        await other.lift(hold.id, "sam", "looks fine", roles=[])
+    assert (await other.lift(hold.id, "adam", "looks fine")).lifted_by == "adam"

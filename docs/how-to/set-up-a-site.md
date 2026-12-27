@@ -2,7 +2,8 @@
 
 A node can start with nothing about any site in its config file but its adapters, and be given each site over the API.
 A setup holds what the site adds, in the same shape as the [config file](../reference/configuration.md), and it works
-from the moment it is sent: no restart. To onboard a site to every piece of Ops OS at once, use Relay's
+from the moment it is sent: no restart, also of another Helm on the same database, such as `helm mcp`. To onboard a site
+to every piece of Ops OS at once, use Relay's
 [onboarding tool](https://areed145.github.io/relay/how-to/onboard-a-site/), which sends this for you.
 
 ```yaml
