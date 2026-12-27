@@ -57,8 +57,7 @@ To change the site, send the whole setup again: it replaces the old one, so what
 - **What moves is asked for again.** A command that waits is blocked when its target has moved to another site by the time it would run.
 - **A waiting command** keeps the approvals it was asked with. Its limits and interlocks are checked against the new
   policies before it runs. It is blocked if none allows it anymore, or if another policy decides now that asks for
-  other approvals or is for one site. One whose route
-  goes to another adapter now is blocked, and has to be asked for again.
+  other approvals or is for one site, or if its route goes to another adapter now.
 - **Adapters stay in the file.** They hold the addresses and secrets of equipment. The devices needn't: with `site`, a
   [Home Assistant adapter](home-assistant.md#2-add-the-adapter) reads each one's entity from Lattice.
 
