@@ -310,3 +310,18 @@ async def test_lifting_a_site_hold_takes_the_role_a_setup_elsewhere_names() -> N
     with pytest.raises(CommandError, match="needs one of the roles"):
         await other.lift(hold.id, "sam", "looks fine", roles=[])
     assert (await other.lift(hold.id, "adam", "looks fine")).lifted_by == "adam"
+
+
+async def test_a_command_whose_route_changed_while_it_waited_has_to_be_asked_for_again() -> None:
+    db, bus = Database("memory"), MemoryBus("helm", "lake")
+    svc = HelmService(bare(adapters={"house": {"type": "log"}, "spare": {"type": "log"}}), db, bus, finder=Places())
+    svc.set_up("hewie", setup(), "adam")
+    asked = await svc.request("ent_P", "pump.start", requested_by="bea")
+    svc.set_up("hewie", setup(routes=[{"match": {"action": "pump.*"}, "adapter": "spare"}]), "adam")
+    done = await svc.approve(asked.id, "adam")
+    assert done.state == "blocked" and done.reasons == ["it goes to adapter spare now, not house, so ask again"]
+    assert calls(svc) == []
+    again = await svc.request("ent_P", "pump.start", requested_by="bea")
+    svc.set_up("hewie", setup(routes=[]), "adam")
+    gone = await svc.approve(again.id, "adam")
+    assert gone.state == "blocked" and gone.reasons == ["no adapter handles pump.start on ent_P now, so ask again"]
