@@ -51,6 +51,7 @@ of. One that says none, a site with no setup, and the config file itself are in 
 ```yaml
 # northfield.yaml
 namespace: field
+hierarchy: equipment                  # which one leads up to the site, when the namespace has several
 place: "site=northfield"              # what the site itself is in Lattice; lattice.scheme and the site's name when left out
 ```
 
@@ -58,7 +59,10 @@ place: "site=northfield"              # what the site itself is in Lattice; latt
   routes, or is refused, even when a policy in the file allows everything.
 - **Helm asks which namespace has the target**, once a setup names another. A target that none has, that two have, or that Lattice
   doesn't answer for is refused. A thing of the node's own project that is at no site goes by the file's rules as before.
-- **`lattice.hierarchy` is the node's own project's.** Another goes by the hierarchy its ontology chooses.
+- **`lattice.hierarchy` is the node's own project's.** Another project with one hierarchy needs nothing. One with several, such as
+  equipment and routes, has to say which leads up to the site: `hierarchy: equipment` in its setup. Without it Lattice can't say where a
+  thing is, every command there is refused, and sending the setup warns about it. Sites in one project say the same.
+- **`place` is checked too.** When Lattice has nothing by that name, sending the setup warns, since every command there is refused.
 
 A role in the config file counts in every project, since it counts at every site. An adapter can be used by any real site's
 routes.

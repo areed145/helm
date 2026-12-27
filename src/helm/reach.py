@@ -58,6 +58,7 @@ class Projects:
         self.own = own
         self.others: dict[str, str] = {}  # each site that is in another project, and its namespace
         self.places: dict[str, str] = {}  # what a site's setup says is the site itself: ``site=pad7``
+        self.hierarchies: dict[str, str] = {}  # another namespace, and the hierarchy a setup says leads up to its sites
 
     def of_site(self, site: str) -> str:
         return self.others.get(site, self.own)
@@ -83,7 +84,15 @@ class SiteFinder(Protocol):
         ...
 
     async def site_of(self, target: str, sites: list[str]) -> str | None:
-        """Which of ``sites`` the target is at, or ``None`` when that isn't known."""
+        """Which of ``sites`` the target is at, or ``None`` when that isn't known. ``NotKnown`` says why, when Lattice did."""
+        ...
+
+    async def hierarchy_wanted(self, ns: str, up: str | None) -> str | None:
+        """What is wrong with finding a namespace's sites up the hierarchy ``up``, if anything is."""
+        ...
+
+    async def place_wanted(self, ns: str, site: str, place: str | None) -> str | None:
+        """What is wrong with looking a site up as ``place``, if anything is."""
         ...
 
     async def current(self, entity: str) -> str:
@@ -125,13 +134,43 @@ class LatticeSites:
 
     async def _paths(self, http: httpx.AsyncClient, ns: str, base: str, target: str) -> list[list[dict[str, Any]]]:
         """Every way up from a target, each from the top down to it."""
-        # another project's ontology has its own hierarchies, and says which one it goes by
-        params = {"hierarchy": self.cfg.hierarchy} if self.cfg.hierarchy and ns == self.projects.own else {}
+        # another project's ontology has hierarchies of its own, so the node's says nothing about it
+        up = self.cfg.hierarchy if ns == self.projects.own else self.projects.hierarchies.get(ns)
+        params = {"hierarchy": up} if up else {}
         r = await http.get(f"{base}/entities/{quote(target, safe='')}/path", params=params)
         if r.status_code == 404:
             raise NotKnown(f"Lattice doesn't know {target}")
+        if r.status_code == 400:  # its ontology has several hierarchies and nobody said which, or not the one that was named
+            raise NotKnown(f"Lattice says of {ns}: {_said(r)}")
         r.raise_for_status()
         return list(r.json()["paths"])
+
+    async def hierarchy_wanted(self, ns: str, up: str | None) -> str | None:
+        """What is wrong with going up by ``up`` in a namespace, where None leaves it to the ontology. None when nothing is,
+        or when Lattice doesn't answer or doesn't have the namespace yet."""
+        try:
+            async with self._http() as http:
+                r = await http.get(f"{self.root}/api/ns/{ns}/hierarchies")
+                r.raise_for_status()
+                have = [str(h["name"]) for h in r.json()["hierarchies"]]
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return None
+        if up is None and len(have) > 1:
+            return f"{ns} has the hierarchies {', '.join(have)} in Lattice, and nothing says which leads up to a site"
+        if up is not None and up not in have:
+            return f"{ns} has no hierarchy {up} in Lattice (it has: {', '.join(have) or 'none'})"
+        return None
+
+    async def place_wanted(self, ns: str, site: str, place: str | None) -> str | None:
+        """What is wrong with looking a site up as ``place``, or by its name when that is None. None as for a hierarchy."""
+        ref = place or f"{self.cfg.scheme}={site}"
+        try:
+            async with self._http() as http:
+                r = await http.get(f"{self.root}/api/ns/{ns}/lookup", params={"ref": ref})
+                r.raise_for_status()
+                return None if r.json()["entities"] else f"{ns} has nothing called {ref} in Lattice"
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return None
 
     async def current(self, entity: str) -> str:
         async with self._http() as http:
@@ -162,6 +201,13 @@ class LatticeSites:
                 if above & set(r.json()["entities"]):
                     at.append(site)
         return at[0] if len(at) == 1 else None  # at two sites at once is not an answer
+
+
+def _said(r: httpx.Response) -> str:
+    try:
+        return str(r.json()["error"])
+    except (ValueError, KeyError, TypeError):
+        return f"error {r.status_code}"
 
 
 class LatticeNames:
@@ -217,6 +263,8 @@ class SiteReachable:
             assert self.finder is not None
             try:
                 site = await self.finder.site_of(cmd.target, sorted({*known, self.bus.site}))
+            except NotKnown as e:
+                return f"can't tell which site {cmd.target} is at: {e}"
             except Exception as e:
                 return f"can't tell which site {cmd.target} is at: Lattice did not answer ({type(e).__name__})"
             if site is None:

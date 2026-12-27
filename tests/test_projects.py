@@ -6,7 +6,9 @@ from typing import Any
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
+from helm.app import create_app
 from helm.bus import MemoryBus, own_registry
 from helm.config import Config
 from helm.db import Database
@@ -45,19 +47,26 @@ class Fake:
     def __init__(self) -> None:
         self.asked: list[str] = []
         self.down = ""  # a namespace that doesn't answer
+        self.ways = {"home": ["location"], "field": ["equipment"]}  # each namespace's hierarchies
 
     def __call__(self, req: httpx.Request) -> httpx.Response:
         self.asked.append(req.url.path)
         _, _, _, ns, what, *rest = req.url.path.split("/")
         if ns == self.down:
             return httpx.Response(503)
+        if what == "hierarchies":
+            return httpx.Response(200, json={"hierarchies": [{"name": n} for n in self.ways[ns]]})
         if what == "lookup":
             return httpx.Response(200, json={"entities": SITES[ns].get(req.url.params["ref"], [])})
         have = LATTICE[ns]
         if rest[0] not in have:
             return httpx.Response(404, json={"error": "unknown entity"})
         if what == "entities" and rest[1:] == ["path"]:
-            assert req.url.params.get("hierarchy") == ("location" if ns == "home" else None)  # the field has no such one
+            up = req.url.params.get("hierarchy")
+            if up is None and len(self.ways[ns]) > 1:
+                return httpx.Response(400, json={"error": f"which hierarchy? There are: {', '.join(self.ways[ns])}"})
+            assert up is None or up in self.ways[ns], (ns, up)  # the field has none called location
+            assert up or ns == "field"
         above = [{"id": x} for x in [*reversed(have[rest[0]]), rest[0]]]
         return httpx.Response(200, json={"id": rest[0], "paths": [above]})
 
@@ -169,3 +178,48 @@ async def test_an_exercise_never_shares_a_project_with_something_real() -> None:
     more = pretend | {"policies": []}
     with pytest.raises(SetupError, match="pad7 in the same namespace"):
         svc.set_up("pad8", Setup.model_validate(more), "adam")
+
+
+async def test_a_project_with_two_hierarchies_says_which_leads_up_to_its_sites() -> None:
+    svc, fake = node()
+    fake.ways["field"] = ["equipment", "routes"]
+    silent = Setup.model_validate(PAD)
+    svc.set_up("pad7", silent, "adam")
+    lost = await svc.request("ent_VALVE", "valve.open", requested_by="bea")
+    assert lost.state == "blocked" and "which hierarchy? There are: equipment, routes" in lost.reasons[0], lost.reasons
+    [warned] = await svc.unplaced("pad7", silent)
+    assert "equipment, routes" in warned and "every command at pad7 is refused" in warned
+
+    said = Setup.model_validate(PAD | {"hierarchy": "equipment"})
+    assert await svc.unplaced("pad7", said) == []
+    svc.set_up("pad7", said, "adam")
+    valve = await svc.request("ent_VALVE", "valve.open", requested_by="bea")
+    assert (valve.state, valve.policy, valve.site) == ("pending", "valves", "pad7")
+    [wrong] = await svc.unplaced("pad7", Setup.model_validate(PAD | {"hierarchy": "location"}))
+    assert "no hierarchy location" in wrong
+
+
+async def test_a_site_that_lattice_has_under_another_name_is_warned_about() -> None:
+    svc, _ = node()
+    assert await svc.unplaced("pad7", Setup.model_validate(PAD)) == []
+    [lost] = await svc.unplaced("pad7", Setup.model_validate(PAD | {"place": None}))
+    assert "field has nothing called ha_site=pad7 in Lattice" in lost and "as place in the setup" in lost
+
+
+def test_a_warning_comes_with_the_setup_that_was_sent() -> None:
+    svc, fake = node(http={"callers": [{"name": "service:onboard", "token": "o", "may": ["setup"]}]})
+    fake.ways["field"] = ["equipment", "routes"]
+    with TestClient(create_app(svc.file, svc), headers={"Authorization": "Bearer o"}) as http:
+        r = http.put("/api/setups/pad7", params={"dry_run": True}, json=PAD)
+        assert r.status_code == 200 and any("equipment, routes" in w for w in r.json()["warnings"]), r.text
+        r = http.put("/api/setups/pad7", json=PAD | {"hierarchy": "routes"})
+        assert r.status_code == 200 and not any("hierarch" in w for w in r.json()["warnings"]), r.text
+
+
+def test_two_sites_of_a_project_cant_go_up_different_ways() -> None:
+    svc, _ = node()
+    svc.set_up("pad7", Setup.model_validate(PAD | {"hierarchy": "equipment"}), "adam")
+    with pytest.raises(SetupError, match="pad8's setup goes up field by routes, and pad7's by equipment"):
+        svc.set_up("pad8", Setup.model_validate({"namespace": "field", "hierarchy": "routes"}), "adam")
+    with pytest.raises(SetupError, match="lattice.hierarchy in the config file"):
+        svc.set_up("dock", Setup.model_validate({"hierarchy": "location"}), "adam")
