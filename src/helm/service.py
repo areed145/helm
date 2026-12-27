@@ -30,7 +30,7 @@ from .settings import TOKEN, parse_duration
 from .setups import Plan, Running, Setup, SetupStore, Stored, merge, warnings
 
 log = logging.getLogger("helm.service")
-CHECKED_IN = 5  # seconds for all the checks of a command somebody only looks at
+CHECKED_IN = 1.5  # seconds for all the checks of a command somebody only looks at: a screen waits 3 for the whole answer
 
 DDL = """
 CREATE TABLE IF NOT EXISTS helm_commands (
