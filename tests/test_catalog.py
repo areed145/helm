@@ -216,6 +216,25 @@ async def test_a_form_offers_only_what_could_be_sent(param: dict[str, Any], limi
         assert (await svc.preview("lt-well", "adjustable.set", {"level": v}))["allowed"]
 
 
+@pytest.mark.parametrize("param", [{"allowed": [90]}, {"min": 60}])
+async def test_a_value_it_can_do_without_is_left_out_when_none_would_do(param: dict[str, Any]) -> None:
+    [act] = await offered({"type": "number", "required": False} | param, {"max": 50}).catalog_for("lt-well")
+    assert act["allowed"] and act["params"] == []
+    [act] = await offered({"type": "number"} | param, {"max": 50}).catalog_for("lt-well")
+    assert act["reasons"] == ["the policy allows no level that it can be set to"]
+
+
+def test_a_sign_in_that_may_only_look_has_no_approval_of_its_own() -> None:
+    policy = {"name": "locks", "match": {"action": "lock.*"}, "approvals": 1, "approvers": ["owners"],
+              "own_approval": ["lt-door"]}
+    callers = [{"name": "adam", "token": "all"}, {"name": "bea", "token": "look", "may": []}]
+    svc = node(policies=[policy], roles={"adam": ["owners"], "bea": ["owners"]})
+    with TestClient(create_app(Config.model_validate({"http": {"callers": callers}}), svc, start=False)) as http:
+        for token, own in (("all", True), ("look", False)):
+            got = http.get("/api/catalog", params={"target": "lt-door"}, headers={"Authorization": f"Bearer {token}"}).json()
+            assert got[0]["own_approval"] is own
+
+
 async def test_a_value_the_policy_requires_is_required() -> None:
     [act] = await offered({"type": "number", "required": False}, {"required": True}).catalog_for("lt-well")
     assert act["params"][0]["required"]
@@ -334,6 +353,9 @@ def having(**action: Any) -> dict[str, Any]:
     (having(confirm={"signal": "p", "value": True}), "in quotes"),
     (having(confirm={"signal": "p", "param": "x"}), "one of its params"),
     (having(params={"x": {"type": "text", "min": 1}}), "for a number"),
+    (having(params={"x": {"type": "number", "min": 2, "max": 1}}), "min is above max"),
+    (having(params={"x": {"type": "number", "max": float("inf")}}), "finite"),
+    (having(params={"x": {"type": "integer", "allowed": [1, 2.5]}}), "2.5, which it can't be"),
 ])
 def test_a_catalog_that_makes_no_sense_does_not_start(change: dict[str, Any], why: str) -> None:
     raw = yaml.safe_load(EXAMPLE.read_text())

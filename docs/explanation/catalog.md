@@ -59,6 +59,6 @@ The first that fits decides here too, so a loose policy for `lockable.*` before 
 
 Everything that starts with an interface's name is the catalog's to answer. So an interface can't be called what an adapter's own actions
 start with: with one called `valve`, `valve.open_valve` would no longer reach Home Assistant. Helm doesn't start with a name that the
-`homeassistant` adapter uses, or that the catalog itself calls. It can't tell for a custom integration of Home Assistant, the `log` adapter,
+`homeassistant` adapter uses, or that the catalog itself calls. It can't tell for a Home Assistant integration that isn't in its list, the `log` adapter,
 or a plug-in that doesn't [declare its `domains`](../how-to/write-an-adapter.md). Name an interface for what can be done to a thing,
 `lockable` or `adjustable`, and it won't meet one.

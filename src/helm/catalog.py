@@ -35,6 +35,7 @@ from urllib.parse import quote
 import httpx
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from .policy import Limit
 from .reach import LatticeConfig
 from .settings import Model
 
@@ -149,6 +150,16 @@ class CatalogAction(Model):
             elif why := spec.wrong(params[name]):
                 out.append(f"{name}={params[name]!r} {why}")
         return out
+
+
+def both(spec: CatalogParam, lim: Limit) -> tuple[bool, list[Any] | None]:
+    """Whether there is a value that the catalog and a policy's limit both allow, and which, if either lists them."""
+    either = lim.allowed if spec.allowed is None else spec.allowed
+    if either is not None:
+        fit = [v for v in either if not spec.wrong(v) and not lim.wrong("", v)]
+        return bool(fit), fit
+    lows, highs = [x for x in (spec.min, lim.min) if x is not None], [x for x in (spec.max, lim.max) if x is not None]
+    return not (lows and highs and max(lows) > min(highs)), None
 
 
 class CatalogInterface(Model):

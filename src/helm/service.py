@@ -22,7 +22,7 @@ from relay import new_id
 from .adapters import Adapter, AdapterError, NotKnown, build_adapter
 from .audit import AuditLog
 from .bus import Bus, Outbox
-from .catalog import Catalog, CatalogAction, CatalogError, LatticeTargets, Need, Target, TargetFinder
+from .catalog import Catalog, CatalogAction, CatalogError, LatticeTargets, Need, Target, TargetFinder, both
 from .config import Config
 from .confirm import EVERY, LOOK, clock_s, judge, right, same_clock, seen, when
 from .confirm import same as same_value
@@ -519,19 +519,19 @@ class HelmService:
         cmd.adapter = self._route(cmd)
         policy, _ = first(self.policies.policies, cmd)
         limits = policy.limits if policy else {}
-        # one it can do without is left out when the policy doesn't list it, since it would be refused
-        takes = {n: spec for n, spec in act.params.items() if policy is None or spec.required or n in limits}
+        # one it can do without is left out when the policy doesn't list it or allows no value of it, since it would be refused
+        takes = {n: spec for n, spec in act.params.items() if policy is None or spec.required or (
+            n in limits and (limits[n].required or both(spec, limits[n])[0]))}
         out = await self._ask(cmd, Offer(action=cmd.action, params=[
             Param(name=n, min=spec.min, max=spec.max, unit=spec.unit) for n, spec in takes.items()]))
         reasons = out["reasons"] + await self._unmet(cmd.action, act, thing)
         for p, (name, spec) in zip(out["params"], takes.items(), strict=True):
             lim = limits.get(name) or Limit()
-            if (either := lim.allowed if spec.allowed is None else spec.allowed) is not None:  # what both of them allow
-                p["allowed"] = [v for v in either if not spec.wrong(v) and not lim.wrong(name, v)]
-                if not p["allowed"]:
-                    reasons.append(f"the policy allows no {name} that it can be set to")
+            some, p["allowed"] = both(spec, lim)
+            if not some:
+                reasons.append(f"the policy allows no {name} that it can be set to")
             p |= {"label": spec.label or name, "type": spec.type, "required": spec.required or lim.required}
-        return out | {"allowed": not reasons, "reasons": reasons}
+        return out | {"allowed": not reasons, "reasons": list(dict.fromkeys(reasons))}
 
     async def _ask(self, cmd: Command, offer: Offer) -> dict[str, Any]:
         """What a preview would say of an action that still needs its values, and what those may be."""

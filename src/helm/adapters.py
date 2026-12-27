@@ -99,7 +99,7 @@ _AFTER = {
 }  # fmt: skip
 
 
-# the domains Home Assistant itself has services for. A custom integration can add others.
+# the usual domains Home Assistant has services for. An integration can add others.
 _DOMAINS = frozenset("""
 alarm_control_panel assist_satellite automation backup button calendar camera climate conversation counter cover date
 datetime device_tracker esphome fan frontend group hassio homeassistant humidifier image input_boolean input_button
