@@ -235,8 +235,11 @@ class HelmService:
         return Command.model_validate(loads(r["body"]))
 
     def commands(self, state: CommandState | None = None, target: str | None = None, limit: int = 100,
-                 owner: str | None = None) -> list[Command]:
+                 owner: str | None = None, key: str | None = None) -> list[Command]:
         sql, args = "SELECT body FROM helm_commands WHERE 1=1", []
+        if key:
+            sql += " AND id IN (SELECT command_id FROM helm_command_keys WHERE key = ?)"
+            args.append(key)
         if state:
             sql += " AND state = ?"
             args.append(state.value)

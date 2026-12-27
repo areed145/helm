@@ -203,8 +203,9 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
 
     @app.get("/commands")
     async def commands(who: Reader, state: CommandState | None = None, target: str | None = None,
-                       owner: str | None = None, limit: int = Query(100, ge=1, le=1000)) -> list[dict[str, Any]]:
-        return await svc.shown(svc.commands(state, target, limit, owner))
+                       owner: str | None = None, key: str | None = None,
+                       limit: int = Query(100, ge=1, le=1000)) -> list[dict[str, Any]]:
+        return await svc.shown(svc.commands(state, target, limit, owner, key))
 
     @app.get("/commands/{command_id}")
     async def command(who: Reader, command_id: str) -> dict[str, Any]:
