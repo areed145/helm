@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
@@ -83,6 +84,50 @@ async def test_an_interlock_of_someone_elses_says_what_it_looks_at_or_its_type(w
     svc = helm(interlocks=[{"type": "quiet_hours"}], max_per_hour=None, limits={"temperature": {}, "mode": {}, "note": {}})
     looks_at = (await svc.standing(await ask(svc)))["checks"]["looks_at"]
     assert looks_at == ["nobody is asleep" if words else "quiet hours"]
+
+
+async def test_roles_count_where_the_command_was_asked_for_as_they_do_when_approving(monkeypatch: Any) -> None:
+    svc = HelmService(config(policies=[HEAT | {"interlocks": []}], roles={"bea": ["owners@lake"], "dan": ["owners@farm"]}),
+                      Database("memory"), MemoryBus("helm", "lake"))
+    at: list[str | None] = ["lake"]
+
+    async def where(target: str) -> str | None:
+        return at[0]
+
+    monkeypatch.setattr(svc, "_where", where)
+    cid = await ask(svc)
+    for now_at in (None, "farm"):  # Lattice can't say, or it has moved
+        at[0] = now_at
+        assert (await svc.standing(cid, "bea"))["refuses"] == {}
+        assert "at lake" in (await svc.standing(cid, "dan"))["refuses"]["reject"]
+    await svc.reject(cid, "bea", "no")
+
+
+async def test_a_check_that_breaks_or_hangs_still_lets_a_person_read_the_command(monkeypatch: Any) -> None:
+    how: list[str] = []
+
+    class Sensor:
+        async def check(self, cmd: Any, at: Any) -> str | None:
+            if how == ["TimeoutError"]:
+                await asyncio.sleep(60)
+            if how:
+                raise RuntimeError("sensor away")
+            return None
+
+    monkeypatch.setattr("helm.policy.load", lambda group, kind: Sensor)
+    monkeypatch.setattr("helm.service.CHECKED_IN", 0.05)
+    svc = helm(interlocks=[{"type": "sensor"}])
+    cid = await ask(svc)
+    for why in ("RuntimeError", "TimeoutError"):
+        how[:] = [why]
+        stands = await svc.standing(cid, "bea")
+        assert stands["checks"] == {"policy": "heat", "looks_at": [], "stops": [f"Helm couldn't check it now ({why})"]}
+        assert stands["refuses"] == {}
+
+
+async def test_one_whose_time_ran_out_says_so_before_it_is_swept() -> None:
+    svc = helm(expires="0s")
+    assert "its approval window closed" in (await svc.standing(await ask(svc)))["checks"]["stops"]
 
 
 def test_the_api_answers_for_whoever_asks() -> None:

@@ -30,6 +30,7 @@ from .settings import TOKEN, parse_duration
 from .setups import Plan, Running, Setup, SetupStore, Stored, merge, warnings
 
 log = logging.getLogger("helm.service")
+CHECKED_IN = 5  # seconds for all the checks of a command somebody only looks at
 
 DDL = """
 CREATE TABLE IF NOT EXISTS helm_commands (
@@ -613,15 +614,24 @@ class HelmService:
                        roles: list[str] | None = None) -> dict[str, Any]:
         """How a waiting command stands, for whoever has to decide on it. ``checks`` has the policy it goes by, what that
         ``looks_at``, and what ``stops`` it now, holds apart: it is all checked again before the command runs. ``refuses`` says
-        why ``by`` couldn't ``approve`` or ``reject`` it. Empty for one that no longer waits. Nothing changes, and nothing goes in
-        the audit log."""
+        why ``by`` couldn't ``approve`` or ``reject`` it, whatever is on hold. Empty for one that no longer waits. Nothing
+        changes, and nothing goes in the audit log."""
         cmd = self.get(command_id)
         if cmd.state is not CommandState.PENDING:
             return {}
-        held = await self.held(cmd)
-        policy, reasons, site = await self._judged(cmd, held)
+        held, site = await self.held(cmd), await self._site(cmd)  # where it was asked for, as an approval goes by
+        policy: Policy | None = None
+        try:
+            async with asyncio.timeout(CHECKED_IN):
+                policy, reasons, _ = await self._judged(cmd, held)
+            looks_at = self.policies.looks_at(policy, cmd) if policy else []
+        except Exception as e:  # an interlock of someone else's: whoever wants to reject the command still gets to read it
+            log.warning("can't say how command %s stands: %s", cmd.id, type(e).__name__)
+            looks_at, reasons = [], [f"Helm couldn't check it now ({type(e).__name__})"]
+        if cmd.expires and now() > cmd.expires:
+            reasons.append("its approval window closed")
         out: dict[str, Any] = {"checks": {
-            "policy": policy.name if policy else None, "looks_at": self.policies.looks_at(policy, cmd) if policy else [],
+            "policy": policy.name if policy else cmd.policy, "looks_at": looks_at,
             "stops": [r for r in reasons if r not in held.reasons]}}  # fmt: skip
         if by.strip():
             out["refuses"] = refuses = {}
