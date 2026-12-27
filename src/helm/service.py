@@ -606,6 +606,11 @@ class HelmService:
         if policy and policy.name != cmd.policy and (policy.match.site or self._asks(policy, cmd)):
             # a yes under other rules isn't one under these, nor is one from another site's people
             reasons.append(f"it goes by policy {policy.name} now, not {cmd.policy}, so ask again")
+        route = self._route(cmd)
+        if route and route != cmd.adapter:  # nor is it one for whatever equipment that one reaches
+            reasons.append(f"it goes to adapter {route} now, not {cmd.adapter}, so ask again")
+        elif cmd.adapter and not route and not reasons:
+            reasons.append(f"no adapter handles {cmd.action} on {cmd.target} now, so ask again")
         if moved:  # what was approved was for equipment there
             reasons.append(f"{cmd.target} was at {cmd.site} when this was asked for, and " + (
                 f"is at {site} now" if site else "Helm can't tell where it is now") + ", so ask again")
