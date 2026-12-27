@@ -413,6 +413,7 @@ class HelmService:
             return self._again(had, target, action, params)
         cmd = self._new(target, action, params, requested_by, reason, case_id, correlation, requested_by_id,
                         await self._where(target))
+        cmd.key = key
         at = cmd.created
         policy, reasons = await self._evaluate(cmd, at)
         if cmd.adapter:

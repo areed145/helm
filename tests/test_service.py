@@ -280,6 +280,7 @@ async def test_asking_again_with_a_key_makes_no_second_command(svc: HelmService)
         await svc.request("ent_PORCH", "light.turn_off", requested_by="service:dispatch", key="task_1")
     other = await svc.request("ent_PORCH", "light.turn_on", **asked | {"requested_by": "seer"})  # a key is its asker's own
     assert other.id != first.id
+    assert first.key == "task_1"
     assert {c.id for c in svc.commands(key="task_1")} == {first.id, other.id} and svc.commands(key="task_9") == []
 
 

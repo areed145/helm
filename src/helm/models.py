@@ -139,6 +139,7 @@ class Command(BaseModel):
     reason: str = ""
     case_id: str | None = None
     correlation: str | None = None
+    key: str | None = Field(None, description="What its requester asked for it with, to be able to ask again")
     site: str | None = Field(None, description="Where the target is; null when that isn't known, or no rule here is for one site")
     adapter: str | None = None
     # what the adapter found the target to be when this was asked for, such as a Home Assistant entity
