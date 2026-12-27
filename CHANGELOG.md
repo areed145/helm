@@ -67,6 +67,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The automatic review of a pull request waits for the agents it starts, and no longer ends with nothing reviewed (areed145/relay#427).
 - A command that was running when Helm stopped no longer stays `running` for good (#72). It fails within two minutes of the next start, with a
   reason that says nobody knows whether the equipment acted, in the audit log too. Helm doesn't run it again.
 - Two spellings of a name no longer count as two people (#76). `Dana` could approve what `dana` had asked for, or approve a second time,
