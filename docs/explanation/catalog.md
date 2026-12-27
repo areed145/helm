@@ -4,9 +4,7 @@ An adapter's actions are in its own words: Home Assistant has `light.turn_on`, `
 The catalog has one action for each thing a Lattice [interface](https://areed145.github.io/lattice/explanation/ontology/#interfaces) can be told
 to do: `switchable.turn_on`, `lockable.lock`. It means the same at every house and in every field.
 
-!!! note "Previews only, for now"
-    A catalog action can be listed and previewed. A request for one is recorded and `blocked`, whatever the policies say.
-    Commands are still asked for in the adapter's words ([relay#81](https://github.com/areed145/relay/issues/81)).
+A command can be asked for by either name. By the catalog's, whoever asks needs to know nothing about the system the thing is on.
 
 ```yaml
 catalog:
@@ -32,17 +30,28 @@ Lattice says which interfaces a thing has, and which reading gives each signal. 
 |---|---|
 | `params` | The values it takes, sent to the adapter under the same names. `type` is `number`, `integer`, `text` or `boolean`; `min`, `max`, `allowed`, `unit` and `label` are optional. A value is required unless `required: false` |
 | `needs` | What has to be so first: a `signal`, and the values it may have. It is read from Relay |
-| `confirm` | What shows that it worked: a `signal` at a `value`, or at what a `param` was given, give or take `tolerance` |
+| `confirm` | What shows that it worked: a `signal` at a `value`, or at what a `param` was given, give or take `tolerance`. Leave it out to go by what the adapter expects, as for a thermostat, whose temperature is an attribute and no signal |
 | `calls` | The adapter's action that carries it out. The first whose `where` fits the thing's attributes in Lattice is taken |
 
-## What a preview checks
+## What is checked
+
+A preview, a request and the moment just before the command runs all check the same:
 
 1. **The action is there.** `lockable.open` is refused with what `lockable` does have.
 2. **It is for this thing.** The target has the interface in Lattice now, and one of the calls fits it.
 3. **Its values** are of the right type and within the catalog's range.
 4. **What it needs is so.** A signal counts only while Relay calls its last value `good`. One that is missing, old, from a source that is
    away, or can't be read counts as no.
-5. **Everything a preview of the call checks:** the policy with its limits, interlocks and rate, holds, and the adapter's dry run.
+5. **Everything that is checked for the call:** the policy with its limits, interlocks and rate, holds, and the adapter's dry run.
+
+The command keeps both names: `action` is what was asked for, and `call` what its adapter gets. The audit log and the `requested` and `started`
+events have both. If the catalog, the thing's interfaces or its call change while a command waits for approval, the command is blocked, and
+whoever asked has to ask again.
+
+The rate limit counts both names as one: `light.turn_on` and `switchable.turn_on` on the same light share it.
+
+[`GET /actions`](../reference/api.md), which Conn's buttons come from, lists a thing's actions by their catalog name when they have one, with the values
+they can't do without. An action that needs a free text is left out there.
 
 A policy's own `confirm` with a `component` goes before the catalog's, and `confirm: false` still means that nothing is looked for.
 

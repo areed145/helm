@@ -62,6 +62,8 @@ class Expected(BaseModel):
                                                                 "temperature: 72, which is no part of the value itself")
     ref: str | None = Field(None, description="The source's own name for the thing, such as light.porch")
     component: str | None = Field(None, description="Which of the target's components shows it")
+    entity: str | None = Field(None, description="Which entity shows it, as the catalog says; null: the target")
+    signal: str | None = Field(None, description="The interface signal it is, as the catalog says")
     tolerance: float | None = Field(None, description="How far from it a number may be and still count; null: not at all")
 
 
@@ -130,8 +132,7 @@ class Command(BaseModel):
     id: str
     target: str = Field(description="The Lattice entity id the command acts on")
     action: str = Field(description="What to do, such as 'light.turn_on' or 'valve.set_position'")
-    # the adapter's own action that carries out one from the catalog; only while it is previewed, so it isn't kept or shown
-    call: str | None = Field(None, exclude=True)
+    call: str | None = Field(None, description="For an action from the catalog: the adapter's action that carries it out")
     params: dict[str, Any] = Field(default_factory=dict)
     requested_by: str
     requested_by_id: str | None = Field(None, description="The sign-in provider's id for a person who signed in")
@@ -164,6 +165,10 @@ class Command(BaseModel):
     def names(self) -> tuple[str, ...]:
         """What rules can know its action by. A rule for ``lock.*`` holds for ``lockable.lock`` too, when that is its call."""
         return (self.action, self.call) if self.call else (self.action,)
+
+    def called(self) -> Command:
+        """The command as its adapter gets it, in the adapter's own words."""
+        return self.model_copy(update={"action": self.call}) if self.call else self
 
     @model_validator(mode="after")
     def _owned(self) -> Command:

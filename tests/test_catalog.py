@@ -1,8 +1,10 @@
-"""The catalog: actions by interface, previewed on whatever has it, and never carried out for now (areed145/relay#81)."""
+"""The catalog: actions by interface, previewed and carried out on whatever has it (areed145/relay#81)."""
 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -14,14 +16,14 @@ from fastmcp import Client
 
 from helm.app import create_app
 from helm.bus import MemoryBus
-from helm.catalog import CatalogError, LatticeTargets, Target
+from helm.catalog import Catalog, CatalogError, CatalogParam, LatticeTargets, Target
 from helm.cli import main
 from helm.config import Config
 from helm.db import Database
 from helm.mcp_server import build_server
-from helm.models import CommandState
+from helm.models import CommandState, ConfirmState
 from helm.reach import LatticeConfig
-from helm.service import HelmService
+from helm.service import CommandError, HelmService
 
 EXAMPLE = Path(__file__).parent.parent / "examples" / "helm.home.yaml"
 VALVE = {"label": "Can be opened in part", "actions": {"set_position": {
@@ -115,18 +117,156 @@ async def test_without_relay_what_must_be_so_first_is_not_known() -> None:
     assert not (await svc.preview("lt-door", "lockable.lock"))["allowed"]
 
 
-async def test_no_catalog_action_is_carried_out() -> None:
-    svc = node(policies=[{"name": "all", "limits": {"percent": {}}}])  # the widest policy, with no approval
-    for target, action, params, why in [
-        ("lt-porch", "switchable.turn_on", {}, "can only be previewed for now"),
-        ("lt-well", "adjustable.set_position", {"percent": 40}, "can only be previewed for now"),
-        ("lt-door", "lockable.open", {}, "lockable has no action 'open'"),
-    ]:
-        assert (await svc.preview(target, action, params))["allowed"] or action == "lockable.open"
-        cmd = await svc.request(target, action, params, requested_by="bea")
-        assert cmd.state is CommandState.BLOCKED and len(cmd.reasons) == 1 and why in cmd.reasons[0]
-    assert logged(svc) == []
-    assert (await svc.request("lt-porch", "light.turn_on", requested_by="bea")).state is CommandState.SUCCEEDED  # as ever
+async def test_a_light_is_switched_by_its_own_adapters_action() -> None:
+    svc = node()
+    cmd = await svc.request("lt-porch", "switchable.turn_on", requested_by="bea")
+    assert cmd.state is CommandState.SUCCEEDED and (cmd.action, cmd.call) == ("switchable.turn_on", "light.turn_on")
+    assert logged(svc) == [{"target": "lt-porch", "action": "light.turn_on", "params": {}}]
+    said = {e["event"]: e["detail"].get("call") for e in svc.audit.entries(cmd.id)}
+    assert said == {"requested": "light.turn_on", "started": "light.turn_on", "succeeded": None}
+
+
+async def test_a_lock_waits_for_its_approval_and_then_runs() -> None:
+    svc = node()
+    cmd = await svc.request("lt-door", "lockable.unlock", requested_by="bea")
+    assert cmd.state is CommandState.PENDING and cmd.policy == "locks" and logged(svc) == []
+    assert (await svc.standing(cmd.id))["checks"]["looks_at"] == ["locked is locked or unlocked"]
+    for by in ("bea", "agent:seer"):
+        with pytest.raises(CommandError):
+            await svc.approve(cmd.id, by)
+    assert (await svc.approve(cmd.id, "adam")).state is CommandState.SUCCEEDED
+    assert [c["action"] for c in logged(svc)] == ["lock.unlock"]
+
+
+@pytest.mark.parametrize(("target", "action", "params", "why"), [
+    ("lt-door", "lockable.open", {}, "lockable has no action 'open': it has lock and unlock"),
+    ("lt-porch", "lockable.lock", {}, "porch is not lockable"), ("lt-nobody", "lockable.lock", {}, "Lattice doesn't know"),
+    ("lt-siren", "switchable.turn_on", {}, "no call for switchable.turn_on"),
+    ("lt-well", "adjustable.set_position", {"percent": 101}, "percent=101 is above 100"),
+    ("lt-well", "adjustable.set_position", {}, "percent is required"),
+    ("lt-porch", "switchable.turn_on", {"flash": "long"}, "it takes no flash"),
+])
+async def test_what_the_catalog_refuses_never_runs(target: str, action: str, params: dict[str, Any], why: str) -> None:
+    svc = node(policies=[{"name": "all", "limits": {"percent": {}, "flash": {}}}])  # the widest policy, with no approval
+    cmd = await svc.request(target, action, params, requested_by="bea")
+    assert cmd.state is CommandState.BLOCKED and any(why in r for r in cmd.reasons) and logged(svc) == []
+
+
+async def test_a_jammed_lock_is_not_locked() -> None:
+    svc = node(policies=[{"name": "all"}])
+    last(svc)["lt-door"] = says("jammed")
+    cmd = await svc.request("lt-door", "lockable.lock", requested_by="bea")
+    assert cmd.state is CommandState.BLOCKED and "it is jammed" in cmd.reasons[0] and logged(svc) == []
+
+
+def jams(svc: HelmService) -> None:
+    last(svc)["lt-door"] = says("jammed")
+
+
+def leaves_the_catalog(svc: HelmService) -> None:
+    svc.catalog = Catalog({})
+
+
+def is_a_bolt_now(svc: HelmService) -> None:
+    svc.catalog.interfaces["lockable"].actions["lock"].calls[0].action = "bolt.shut"
+
+
+def is_no_lock_now(svc: HelmService) -> None:
+    svc.targets.all["lt-door"].interfaces = []  # type: ignore[union-attr]
+
+
+def takes_a_value_now(svc: HelmService) -> None:
+    svc.catalog.interfaces["lockable"].actions["lock"].params["code"] = CatalogParam(type="text")
+
+
+def is_not_in_lattice_now(svc: HelmService) -> None:
+    svc.targets.all.clear()  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize(("change", "why"), [
+    (jams, "it is jammed"), (leaves_the_catalog, "is not in the catalog now"),
+    (is_a_bolt_now, "calls bolt.shut there now, not lock.lock"),
+    (is_no_lock_now, "door is not lockable"), (takes_a_value_now, "code is required"),
+    (is_not_in_lattice_now, "doesn't know lt-door"),
+])
+async def test_it_is_all_checked_again_just_before_it_runs(change: Callable[[HelmService], None], why: str) -> None:
+    svc = node()
+    cmd = await svc.request("lt-door", "lockable.lock", requested_by="bea")
+    assert cmd.state is CommandState.PENDING
+    change(svc)
+    assert any(why in r for r in (await svc.standing(cmd.id))["checks"]["stops"])
+    got = await svc.approve(cmd.id, "adam")
+    assert got.state is CommandState.BLOCKED and any(why in r for r in got.reasons) and logged(svc) == []
+
+
+async def test_it_is_confirmed_on_the_reading_that_gives_the_signal() -> None:
+    svc = node(policies=[CHOKES])
+    last(svc)["lt-well-position"] = says("10")
+    cmd = await svc.request("lt-well", "adjustable.set_position", {"percent": 40}, requested_by="bea")
+    assert cmd.expected and (cmd.expected.entity, cmd.expected.signal, cmd.expected.value) == ("lt-well-position", "position", 40)
+    assert await svc.confirm() == []  # still at 10
+    later = (datetime.now(UTC) + timedelta(seconds=1)).isoformat()
+    last(svc)["lt-well"] = says("40", time=later)  # not the reading that shows it
+    assert await svc.confirm() == []
+    last(svc)["lt-well-position"] = says("39", time=later)
+    assert await svc.confirm() == [cmd.id]
+    done = svc.get(cmd.id).confirmation
+    assert done and done.state is ConfirmState.CONFIRMED and done.saw == "39"
+
+
+async def test_the_rate_is_one_for_both_names() -> None:
+    lights = {"name": "lights", "match": {"action": "light.*"}, "max_per_hour": 1}
+    for first, then in (("light.turn_on", "switchable.turn_on"), ("switchable.turn_on", "light.turn_on")):
+        svc = node(policies=[lights])
+        assert (await svc.request("lt-porch", first, requested_by="bea")).state is CommandState.SUCCEEDED
+        got = await svc.request("lt-porch", then, requested_by="bea")
+        assert got.state is CommandState.BLOCKED and got.reasons == ["more than 1 per hour on lt-porch"], first
+
+
+async def test_a_pretend_house_gets_its_own_words_and_shows_it() -> None:
+    """The lake house's lock from end to end, with a Home Assistant that locks when it is told to."""
+    sent: list[tuple[str, Any]] = []
+
+    def house(r: httpx.Request) -> httpx.Response:
+        sent.append((r.url.path, json.loads(r.content)))
+        last(svc)["lt-door"] = says("locked", ref="lock.front", time=(datetime.now(UTC) + timedelta(seconds=1)).isoformat())
+        return httpx.Response(200, json=[])
+
+    svc = node(adapters={"house": {"type": "homeassistant", "url": "http://ha", "token": "t",
+                                   "entities": {"lt-door": "lock.front"}}})
+    svc.adapters["house"].transport = httpx.MockTransport(house)  # type: ignore[attr-defined]
+    last(svc)["lt-door"] = says("unlocked", ref="lock.front")
+    cmd = await svc.request("lt-door", "lockable.lock", requested_by="bea")
+    assert cmd.acts_on == "lock.front" and cmd.expected and cmd.expected.ref == "lock.front" and sent == []
+    await svc.approve(cmd.id, "adam")
+    assert sent == [("/api/services/lock/lock", {"entity_id": "lock.front"})]
+    assert await svc.confirm() == [cmd.id]
+    done = svc.get(cmd.id).confirmation
+    assert done and done.state is ConfirmState.CONFIRMED
+
+
+async def test_buttons_come_from_the_catalog_and_each_thing_is_listed_once() -> None:
+    ha = {"house": {"type": "homeassistant", "url": "http://ha", "token": "t",
+                    "entities": {"lt-door": "lock.front", "lt-porch": "light.porch"}}}
+    svc = node(adapters=ha)
+    assert [a["action"] for a in await svc.actions("lt-door", "adam")] == ["lockable.lock", "lockable.unlock"]
+    svc.targets.all.clear()  # type: ignore[union-attr]  # Lattice is away: the adapter's own can still be asked for
+    assert [a["action"] for a in await svc.actions("lt-porch")] == ["light.turn_on", "light.turn_off"]
+    only = {"switchable": {"actions": {"turn_on": {"calls": [{"action": "light.turn_on"}]}}}}
+    svc = node(adapters=ha, catalog=only)
+    assert [a["action"] for a in await svc.actions("lt-porch")] == ["switchable.turn_on", "light.turn_off"]
+    assert all("would" not in a and "adapter" not in a for a in await svc.actions("lt-porch"))
+
+
+async def test_a_form_is_asked_for_what_is_needed_only() -> None:
+    svc = node(policies=[CHOKES | {"limits": {"percent": {}, "fast": {}}}])
+    [a] = await svc.actions("lt-well")
+    assert [p["name"] for p in a["params"]] == ["percent"]
+    assert [p["name"] for p in (await svc.catalog_for("lt-well"))[0]["params"]] == ["percent", "fast"]
+    svc.catalog.interfaces["adjustable"].actions["set_position"].params["fast"].required = True
+    assert (await svc.actions("lt-well"))[0]["params"][1]["allowed"] == [True, False]
+    svc.catalog.interfaces["adjustable"].actions["set_position"].params["fast"].type = "text"
+    assert await svc.actions("lt-well") == []
 
 
 async def test_one_waiting_from_before_the_catalog_is_not_carried_out_either() -> None:
@@ -174,7 +314,7 @@ async def test_the_effect_is_the_value_asked_for_on_the_reading_that_shows_it() 
     assert (got["value"], got["tolerance"], got["entity"]) == (40, 2, "lt-well-position")
     policy = CHOKES | {"confirm": {"component": "meter", "param": "percent"}}
     got = (await node(policies=[policy]).preview("lt-well", "adjustable.set_position", {"percent": 40}))["expected"]
-    assert got["component"] == "meter" and "signal" not in got  # a policy's own witness goes first
+    assert got["component"] == "meter" and got["signal"] is None  # a policy's own witness goes first
     policy = CHOKES | {"confirm": False}
     assert (await node(policies=[policy]).preview("lt-well", "adjustable.set_position", {"percent": 40}))["expected"] is None
 
@@ -294,7 +434,7 @@ async def test_over_mcp() -> None:
         assert len((await mcp.call_tool("catalog", {})).data) == 5
         assert len((await mcp.call_tool("catalog", {"target": "lt-door"})).data) == 2
         got = await mcp.call_tool("request_command", {"target": "lt-door", "action": "lockable.lock", "reason": "night"})
-        assert got.data["state"] == "blocked" and logged(svc) == []
+        assert got.data["state"] == "pending" and got.data["call"] == "lock.lock" and logged(svc) == []
 
 
 def test_on_the_command_line(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -323,7 +463,7 @@ def test_over_http() -> None:
         gone = http.get("/api/catalog", params={"target": "lt-nobody"})
         assert gone.status_code == 409 and gone.json()["detail"] == "Lattice doesn't know lt-nobody"
         got = http.post("/commands", json={"target": "lt-door", "action": "lockable.lock", "requested_by": "bea"}).json()
-        assert got["state"] == "blocked" and "call" not in got
+        assert (got["state"], got["call"]) == ("pending", "lock.lock")
 
 
 async def test_lattice_is_asked_each_time_and_a_merged_id_is_refused() -> None:

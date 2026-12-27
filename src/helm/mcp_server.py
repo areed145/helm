@@ -116,7 +116,7 @@ def build_server(svc: HelmService) -> Any:
     @mcp.tool
     async def catalog(target: str | None = None) -> list[dict[str, Any]]:
         """The actions each kind of thing has, such as lockable.lock, with the values they take. With a target, only those
-        for it, each with what would stop it now. They can be previewed, and not requested yet."""
+        for it, each with what would stop it now. Prefer these to an adapter's own actions."""
         return svc.in_catalog() if target is None else await svc.catalog_for(target)
 
     @mcp.tool

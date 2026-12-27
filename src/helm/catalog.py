@@ -21,8 +21,8 @@ first, what shows that it worked, and which of an adapter's actions carries it o
               - {action: light.turn_on, where: {domain: [light]}}
               - {action: switch.turn_on, where: {domain: [switch]}}
 
-A policy or a route fits a catalog action by its own name or by that of its call, so ``lock.*`` still decides for a lock. For
-now a catalog action can be previewed and not asked for: see ``HelmService``.
+A policy or a route fits a catalog action by its own name or by that of its call, so ``lock.*`` still decides for a lock. What
+the catalog asks is checked when a command is requested and again just before it runs, like everything else.
 """
 
 from __future__ import annotations
@@ -236,6 +236,11 @@ class Catalog:
         if verb not in actions:
             raise CatalogError(f"{name} has no action {verb!r}: it has {' and '.join(actions)}")
         return actions[verb]
+
+    def alike(self, call: str) -> list[str]:
+        """Every name that one of the adapter's actions can be asked for by."""
+        return [call, *(f"{name}.{verb}" for name, spec in self.interfaces.items() for verb, act in spec.actions.items()
+                        if any(c.action == call for c in act.calls))]
 
     def call(self, action: str, thing: Target) -> str:
         """The adapter's action that carries this one out on a thing."""

@@ -15,12 +15,14 @@ their verbs. It doesn't say what a verb takes, when it may be used or how to see
 - **Rules fit a catalog action by both its names.** Else adding a catalog would open a way around every policy written for the adapter's
   words.
 - **Not knowing is no.** A thing whose interfaces can't be read, or a precondition whose signal can't, is refused.
-- **Previews come first.** Every request for a catalog action is blocked where policies are checked, which is at the request and again
-  before a command runs. Carrying them out is a step of its own.
+- **A command keeps both names,** and is looked up again just before it runs. A yes was given for one call on one thing, so when either
+  has changed, someone has to ask again.
+- **The rate is one for both names,** or a limit of six an hour would be twelve.
 
 ## What it costs
 
-- A preview asks Lattice what the thing is each time, and Relay for each signal it needs.
+- Every preview, request and run asks Lattice what the thing is, and Relay for each signal it needs. While Lattice is away, no catalog
+  action runs. The adapter's own words still work.
 - An interface can't have the name of an adapter's domain, such as `light`: one name would mean two things. Helm refuses those it knows of,
   and an adapter that doesn't declare its domains can still lose an action to a catalog that takes its name.
 - Verbs are named twice, in the ontology and in the catalog. A verb that only Lattice has can't be asked for.
