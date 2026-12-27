@@ -27,7 +27,7 @@ def lattice(req: httpx.Request) -> httpx.Response:
     known = {"ent_OLD": "ent_COMPRESSOR"}.get(asked, asked)  # ent_OLD was merged into the compressor
     if known not in ABOVE:
         return httpx.Response(404, json={"error": "unknown entity"})
-    return httpx.Response(200, json={"paths": [[{"id": i} for i in [*reversed(ABOVE[known]), known]]]})
+    return httpx.Response(200, json={"id": known, "paths": [[{"id": i} for i in [*reversed(ABOVE[known]), known]]]})
 
 
 def down(req: httpx.Request) -> httpx.Response:

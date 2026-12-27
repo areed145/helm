@@ -73,11 +73,12 @@ class LatticeSites:
     def __init__(self, cfg: LatticeConfig, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self.cfg = cfg
         self.transport = transport
+        self._tls = httpx.create_ssl_context()  # slow to make, and a list of held commands asks many times
 
     def _http(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(base_url=f"{self.cfg.url.rstrip('/')}/api/ns/{self.cfg.namespace}",
                                  headers={"Authorization": f"Bearer {self.cfg.token}"} if self.cfg.token else {},
-                                 timeout=self.cfg.timeout, transport=self.transport)
+                                 timeout=self.cfg.timeout, transport=self.transport, verify=self._tls)
 
     async def _paths(self, http: httpx.AsyncClient, target: str) -> list[list[dict[str, Any]]]:
         """Every way up from a target, each from the top down to it."""
@@ -90,7 +91,11 @@ class LatticeSites:
 
     async def current(self, entity: str) -> str:
         async with self._http() as http:
-            return str((await self._paths(http, entity))[0][-1]["id"])
+            r = await http.get(f"/entities/{quote(entity, safe='')}")
+        if r.status_code == 404:
+            raise NotKnown(f"Lattice doesn't know {entity}")
+        r.raise_for_status()
+        return str(r.json()["id"])
 
     async def above(self, target: str) -> set[str]:
         async with self._http() as http:

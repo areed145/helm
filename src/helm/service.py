@@ -615,6 +615,11 @@ class HelmService:
         if policy and policy.name != cmd.policy and (policy.match.site or self._asks(policy, cmd)):
             # a yes under other rules isn't one under these, nor is one from another site's people
             reasons.append(f"it goes by policy {policy.name} now, not {cmd.policy}, so ask again")
+        route = self._route(cmd)
+        if route and route != cmd.adapter:  # nor is it one for whatever equipment that one reaches
+            reasons.append(f"it goes to adapter {route} now, not {cmd.adapter}, so ask again")
+        elif cmd.adapter and not route and not reasons:
+            reasons.append(f"no adapter handles {cmd.action} on {cmd.target} now, so ask again")
         if moved:  # what was approved was for equipment there
             reasons.append(f"{cmd.target} was at {cmd.site} when this was asked for, and " + (
                 f"is at {site} now" if site else "Helm can't tell where it is now") + ", so ask again")
@@ -719,8 +724,8 @@ class HelmService:
 
     # -- holds -----------------------------------------------------------------------------------------------
     async def held(self, cmd: Command) -> Held:
-        """What holds a command now. When the target's site isn't known, a hold on any site is taken to be on it, and so is
-        any hold for work when it isn't known what the target is part of."""
+        """What holds a command now. When the target's site isn't known, a hold on any site is taken to be on it. So is any
+        hold for work when it isn't known what the target is part of, and one on any thing when it isn't known what is merged."""
         active = self.holds.active()
         out = Held(holds=[h for h in active if on(h, cmd)], seen={h.id for h in active})
         out.reasons = [cause(h) for h in out.holds]
@@ -735,7 +740,48 @@ class HelmService:
                     out.holds.append(h)
                     out.reasons.append(cause(h) + (f" ({cmd.target} is part of it)" if part else
                                                    f" (and Helm can't tell whether {cmd.target} is part of it)"))
+        if others := [h for h in active if h.target and not h.for_work and not on(h, cmd)]:
+            for h, same in zip(others, await self._merged(cmd.target, [str(h.target) for h in others]), strict=True):
+                if same is not False:
+                    out.holds.append(h)
+                    out.reasons.append(cause(h) + (f" ({cmd.target} is the same thing now)" if same else
+                                                   f" (and Helm can't tell whether {cmd.target} is the same thing)"))
         return out
+
+    async def _names(self, target: str) -> tuple[set[str], bool]:
+        """The id a hold was called on, the one it has in Lattice now and those a policy still names it by, and whether
+        that could be told."""
+        if self.finder is None:
+            return {target}, True
+        named = sorted({p.match.target for p in self.in_force() if not set("*?[") & set(p.match.target)})
+        try:
+            is_now = await self.finder.current(target)
+        except NotKnown:
+            is_now = target
+        except Exception as e:
+            log.warning("can't tell what %s is now (%s), so lifting its hold takes any approver's role", target, type(e).__name__)
+            return {target}, False
+        same = await self._merged(target, named)
+        return {target, is_now, *(n for n, s in zip(named, same, strict=True) if s)}, None not in same
+
+    async def _merged(self, target: str, held: list[str]) -> list[bool | None]:
+        """Whether a target and each held entity are one thing since a merge, asked of Lattice each time; None when that can't
+        be told. Without a Lattice nothing is merged, and an id it doesn't know is only itself."""
+        if self.finder is None:
+            return [False] * len(held)
+        finder = self.finder
+
+        async def now_is(entity: str) -> str | None:
+            try:
+                return await finder.current(entity)
+            except NotKnown:
+                return entity
+            except Exception as e:
+                log.warning("can't tell what %s is now (%s), so a hold on any thing is on it", entity, type(e).__name__)
+                return None
+
+        is_now, *others = await asyncio.gather(*(now_is(e) for e in (target, *held)))
+        return [None if is_now is None or other is None else is_now == other for other in others]
 
     async def _parts(self, target: str, held: list[str]) -> list[bool | None]:
         """Whether a target is part of each held entity, asked of Lattice each time; None when that can't be told."""
@@ -779,8 +825,10 @@ class HelmService:
 
     def _held_since(self, cmd: Command, held: Held) -> list[str]:
         """Holds called while a command was being checked. There is no time left to ask where the target is, so a new
-        hold on any site or for any work counts. Call it inside the transaction that decides."""
-        return [cause(h) for h in self.holds.active() if h.id not in held.seen and (h.site or h.for_work or on(h, cmd))]
+        hold on any site or for any work counts, and so does one on any thing that Lattice may have merged with it. Call it
+        inside the transaction that decides."""
+        return [cause(h) for h in self.holds.active()
+                if h.id not in held.seen and (h.site or h.for_work or (h.target and self.finder) or on(h, cmd))]
 
     async def shown(self, commands: list[Command]) -> list[dict[str, Any]]:
         """Commands as a caller sees them: each with the ``holds`` on it while it waits."""
@@ -840,6 +888,7 @@ class HelmService:
             raise CommandError("say why: lifting a hold needs its reason")
         seen = self.holds.get(hold_id)
         site = seen.site or await (self._site(self.get(seen.command_id)) if seen.command_id else self._where(str(seen.target)))
+        names, sure = await self._names(seen.target) if seen.target else (set(), True)
         with self.db.transaction():
             hold = self.holds.get(hold_id)
             cmd = None
@@ -859,7 +908,7 @@ class HelmService:
                 hold.overridden = hold.for_work
                 here = [p for p in self.in_force() if site is None or p.match.site in (None, site)]
                 need = sorted({r for p in here for r in p.approvers
-                               if hold.site or fnmatchcase(str(hold.target), p.match.target)})
+                               if hold.site or not sure or any(fnmatchcase(n, p.match.target) for n in names)})
                 if hold.for_work and not need:  # its parts can have policies that the equipment itself has not
                     need = sorted({r for p in here for r in p.approvers})
                 have = roles_at(roles if roles is not None else self.roles_of(by), site)
