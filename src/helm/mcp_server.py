@@ -93,8 +93,9 @@ def build_server(svc: HelmService) -> Any:
 
     @mcp.tool
     async def get_command(command_id: str) -> dict[str, Any]:
-        """One command with its audit trail, and the holds on it while it waits."""
-        return (await svc.shown([svc.get(command_id)]))[0] | {"audit": svc.audit.entries(command_id)}
+        """One command with its audit trail and, while it waits, the holds on it, what it is checked for and what stops it now."""
+        [cmd] = await svc.shown([svc.get(command_id)])
+        return cmd | await svc.standing(command_id) | {"audit": svc.audit.entries(command_id)}
 
     @mcp.tool
     async def pending_commands() -> list[dict[str, Any]]:

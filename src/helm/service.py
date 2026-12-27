@@ -31,6 +31,7 @@ from .settings import TOKEN, parse_duration
 from .setups import Plan, Running, Setup, SetupStore, Stored, merge, warnings
 
 log = logging.getLogger("helm.service")
+CHECKED_IN = 1.5  # seconds for all the checks of a command somebody only looks at: a screen waits 3 for the whole answer
 
 DDL = """
 CREATE TABLE IF NOT EXISTS helm_commands (
@@ -510,6 +511,11 @@ class HelmService:
                 f" at {site}" if site else f", and Helm can't tell which site {cmd.target} is at" if lost else ""))
 
     @staticmethod
+    def _not_yet(cmd: Command, by: str, by_id: str | None) -> None:
+        if any(_same(by, by_id, a.by, a.by_id) for a in cmd.approvals):
+            raise CommandError(f"{by} already approved this command")
+
+    @staticmethod
     def _asks(policy: Policy, cmd: Command) -> bool:
         """Whether a policy asks for other approvals than the one a command was asked for under."""
         return ((policy.approvals, policy.approvers, cmd.target in policy.own_approval)
@@ -528,8 +534,7 @@ class HelmService:
             if stops := held.reasons + self._held_since(cmd, held):
                 raise CommandError(f"{'; '.join(stops)}. The hold has to be lifted first: one for work by whoever placed it, any "
                                    "other by someone who may approve")
-            if any(_same(by, by_id, a.by, a.by_id) for a in cmd.approvals):
-                raise CommandError(f"{by} already approved this command")
+            self._not_yet(cmd, by, by_id)
             cmd.site = cmd.site or site  # where it was when someone said yes to it
             cmd.approvals.append(Approval(by=by, by_id=by_id, at=now(), note=note))
             self._save(cmd)
@@ -600,14 +605,8 @@ class HelmService:
             self._event(cmd, "reassigned", by, **detail)
         return cmd
 
-    async def _run(self, cmd: Command, actor: str, cause: str) -> Command:
-        """Check again (time has passed since the request), then hand the command to its adapter. ``cause`` is the
-        event that let it run (its request, or the last approval); the outcome names the ``started`` event.
-
-        The checks wait on others, and meanwhile the command can be approved once more, rejected, cancelled or expired.
-        So whoever moves it out of ``pending`` first decides, and it reaches its adapter at most once."""
-        before = await self._look(cmd)
-        held = await self.held(cmd)
+    async def _judged(self, cmd: Command, held: Held) -> tuple[Policy | None, list[str], str | None]:
+        """What a waiting command goes by now, every reason it couldn't run now, and where its target is."""
         site = await self._where(cmd.target)
         moved = cmd.site is not None and site != cmd.site and self._by_site
         cmd.site = cmd.site or site  # it had none to go by if no rule was for one site when it was asked for
@@ -623,6 +622,52 @@ class HelmService:
         if moved:  # what was approved was for equipment there
             reasons.append(f"{cmd.target} was at {cmd.site} when this was asked for, and " + (
                 f"is at {site} now" if site else "Helm can't tell where it is now") + ", so ask again")
+        return policy, reasons, site
+
+    async def standing(self, command_id: str, by: str = "", by_id: str | None = None,
+                       roles: list[str] | None = None) -> dict[str, Any]:
+        """How a waiting command stands, for whoever has to decide on it. ``checks`` has the policy it goes by, what that
+        ``looks_at``, and what ``stops`` it now, holds apart: it is all checked again before the command runs. ``refuses`` says
+        why ``by`` couldn't ``approve`` or ``reject`` it, whatever is on hold. Empty for one that no longer waits. Nothing
+        changes, and nothing goes in the audit log."""
+        cmd = self.get(command_id)
+        if cmd.state is not CommandState.PENDING:
+            return {}
+        held, site = await self.held(cmd), await self._site(cmd)  # where it was asked for, as an approval goes by
+        try:
+            async with asyncio.timeout(CHECKED_IN):
+                policy, reasons, _ = await self._judged(cmd, held)
+            goes_by = policy.name if policy else None
+            looks_at = self.policies.looks_at(policy, cmd) if policy else []
+        except Exception as e:  # an interlock of someone else's: whoever wants to reject the command still gets to read it
+            log.warning("can't say how command %s stands: %s", cmd.id, type(e).__name__)
+            goes_by, looks_at, reasons = cmd.policy, [], [f"Helm couldn't check it now ({type(e).__name__})"]
+        if cmd.expires and now() > cmd.expires:
+            reasons.append("its approval window closed")
+        out: dict[str, Any] = {"checks": {
+            "policy": goes_by, "looks_at": looks_at,
+            "stops": [r for r in reasons if r not in held.reasons]}}  # fmt: skip
+        if by.strip():
+            out["refuses"] = refuses = {}
+            for verb in ("approve", "reject"):
+                try:
+                    self._person(by, verb)
+                    self._may_approve(cmd, by, by_id, roles, site)
+                    if verb == "approve":
+                        self._not_yet(cmd, by, by_id)
+                except CommandError as e:
+                    refuses[verb] = str(e)
+        return out
+
+    async def _run(self, cmd: Command, actor: str, cause: str) -> Command:
+        """Check again (time has passed since the request), then hand the command to its adapter. ``cause`` is the
+        event that let it run (its request, or the last approval); the outcome names the ``started`` event.
+
+        The checks wait on others, and meanwhile the command can be approved once more, rejected, cancelled or expired.
+        So whoever moves it out of ``pending`` first decides, and it reaches its adapter at most once."""
+        before = await self._look(cmd)
+        held = await self.held(cmd)
+        policy, reasons, site = await self._judged(cmd, held)
         with self.db.transaction():
             locked = self._lock(cmd.id)
             cmd = self.get(cmd.id)  # with any approval that came in meanwhile

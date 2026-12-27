@@ -9,6 +9,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 - `GET /api/measures` and the MCP tool `get_measures` say how the commands of the last days went: how many are in each state, how many
   were seen to work, and how long approval took (#62).
+- A waiting command says how it stands (#73): `checks` on `GET /commands/{id}` and `get_command` has the limits, rate and interlocks it is
+  checked for, and what would stop it now. `refuses` on `GET /commands/{id}?by=` says why whoever asks couldn't approve or reject it. An
+  interlock can say what it looks at with `says()`.
 - `POST /commands` takes a `key` (areed145/relay#225). Whoever loses the answer can ask again with the same one, and gets the command they
   already have, so nothing is switched twice. `GET /commands?key=` says whether it was heard without asking again.
 - A command can be confirmed by a value that is near enough (areed145/relay#348): `confirm.tolerance` on a policy says how far off a number

@@ -215,12 +215,18 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
         return await svc.shown(svc.commands(state, target, limit, owner, key))
 
     @app.get("/commands/{command_id}")
-    async def command(who: Reader, command_id: str) -> dict[str, Any]:
+    async def command(who: Reader, command_id: str, by: str | None = None) -> dict[str, Any]:
+        """One command with its audit rows. One that waits says what it is checked for, what stops it now, and why whoever asks
+        (the token's person, or ``by``) couldn't approve or reject it."""
+        name = who.named(by, "by") if who.name or by else ""
         try:
             [cmd] = await svc.shown([svc.get(command_id)])
+            stands = await svc.standing(command_id, name, who.id, who.roles)
         except LookupError as e:
             raise HTTPException(404, str(e)) from e
-        return cmd | {"audit": svc.audit.entries(command_id)}
+        if name and stands and May.DECIDE not in who.may:
+            stands["refuses"] = dict.fromkeys(("approve", "reject"), "this sign-in may only look")
+        return cmd | stands | {"audit": svc.audit.entries(command_id)}
 
     @app.post("/commands/{command_id}/approve")
     async def approve(who: Decider, command_id: str, body: DecisionIn) -> dict[str, Any]:

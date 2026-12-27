@@ -82,6 +82,15 @@ class Limit(BaseModel):
     allowed: list[Any] | None = None
     required: bool = False
 
+    def says(self) -> str:
+        """What a value may be: ``15 to 26``, ``at least 5``, ``one of low, high``. Empty when it may be anything."""
+        out = [f"one of {', '.join(map(str, self.allowed))}"] if self.allowed is not None else []
+        if self.min is not None and self.max is not None:
+            out.append(f"{self.min:.10g} to {self.max:.10g}")
+        elif self.min is not None or self.max is not None:
+            out.append(f"at least {self.min:.10g}" if self.min is not None else f"at most {self.max:.10g}")
+        return ", ".join(out)
+
 
 def _number(value: Any) -> bool:
     try:
@@ -155,6 +164,9 @@ class Window:
     def __init__(self, start: str, end: str) -> None:
         self.start, self.end = time.fromisoformat(start), time.fromisoformat(end)
 
+    def says(self) -> str:
+        return f"it is between {self.start:%H:%M} and {self.end:%H:%M}"
+
     async def check(self, cmd: Command, at: datetime) -> str | None:
         t = at.astimezone().time()
         inside = self.start <= t < self.end if self.start <= self.end else (t >= self.start or t < self.end)
@@ -225,6 +237,12 @@ def narrow(policy: Policy, params: list[Param]) -> tuple[list[Param], list[str]]
     return out, why
 
 
+def says(raw: dict[str, Any], il: Interlock) -> str:
+    """What an interlock looks at, in its own words when it has any (``says()``), else its type."""
+    words = getattr(il, "says", None)
+    return str(words()) if callable(words) else str(raw.get("type", "")).replace("_", " ")
+
+
 class Policies:
     def __init__(self, policies: list[Policy], bus: Bus | None = None, finder: SiteFinder | None = None) -> None:
         names = [p.name for p in policies]
@@ -244,3 +262,10 @@ class Policies:
             if (why := await il.check(cmd, at)) is not None:
                 out.append(why)
         return out
+
+    def looks_at(self, policy: Policy, cmd: Command) -> list[str]:
+        """What ``checks`` and the rate limit go by for this command, each in a few words."""
+        out = [f"{name} is {words}" for name, lim in policy.limits.items() if name in cmd.params and (words := lim.says())]
+        if policy.max_per_hour is not None:
+            out.append(f"at most {policy.max_per_hour} an hour")
+        return out + [says(raw, il) for raw, il in zip(policy.interlocks, self._interlocks[policy.name], strict=True)]
