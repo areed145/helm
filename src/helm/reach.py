@@ -146,6 +146,9 @@ class SiteReachable:
             raise ValueError("the site_reachable interlock needs a site, or lattice in the config to find it")
         self.bus, self.finder, self.site = bus, finder, site
 
+    def says(self) -> str:
+        return f"{self.site or 'its site'} can be reached"
+
     async def check(self, cmd: Command, at: datetime) -> str | None:
         if self.site == self.bus.site:
             return None

@@ -28,6 +28,9 @@ class Quiet:
 
 Keep `check` free of side effects: it runs at request time and again right before the adapter.
 
+Add a method `says()` that returns what it looks at, such as `"it isn't loud after 22:00"`, and whoever approves a command reads that.
+Without it they read the interlock's type.
+
 ## 2. Register it
 
 ```toml
