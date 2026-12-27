@@ -620,18 +620,18 @@ class HelmService:
         if cmd.state is not CommandState.PENDING:
             return {}
         held, site = await self.held(cmd), await self._site(cmd)  # where it was asked for, as an approval goes by
-        policy: Policy | None = None
         try:
             async with asyncio.timeout(CHECKED_IN):
                 policy, reasons, _ = await self._judged(cmd, held)
+            goes_by = policy.name if policy else None
             looks_at = self.policies.looks_at(policy, cmd) if policy else []
         except Exception as e:  # an interlock of someone else's: whoever wants to reject the command still gets to read it
             log.warning("can't say how command %s stands: %s", cmd.id, type(e).__name__)
-            looks_at, reasons = [], [f"Helm couldn't check it now ({type(e).__name__})"]
+            goes_by, looks_at, reasons = cmd.policy, [], [f"Helm couldn't check it now ({type(e).__name__})"]
         if cmd.expires and now() > cmd.expires:
             reasons.append("its approval window closed")
         out: dict[str, Any] = {"checks": {
-            "policy": policy.name if policy else cmd.policy, "looks_at": looks_at,
+            "policy": goes_by, "looks_at": looks_at,
             "stops": [r for r in reasons if r not in held.reasons]}}  # fmt: skip
         if by.strip():
             out["refuses"] = refuses = {}
