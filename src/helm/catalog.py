@@ -35,8 +35,9 @@ from urllib.parse import quote
 import httpx
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from .adapters import NotKnown
 from .policy import Limit
-from .reach import LatticeConfig
+from .reach import LatticeConfig, Projects
 from .settings import Model
 
 NAME = re.compile(r"[a-z0-9][a-z0-9_]*")
@@ -195,20 +196,25 @@ class CatalogError(Exception):
 class LatticeTargets:
     """Asks Lattice each time: what a thing is can change, so nothing is cached."""
 
-    def __init__(self, cfg: LatticeConfig, transport: httpx.AsyncBaseTransport | None = None) -> None:
+    def __init__(self, cfg: LatticeConfig, transport: httpx.AsyncBaseTransport | None = None,
+                 projects: Projects | None = None) -> None:
         self.cfg = cfg
+        self.projects = projects or Projects(cfg.namespace)
         self.transport = transport
 
     async def look_up(self, target: str) -> Target:
         headers = {"Authorization": f"Bearer {self.cfg.token}"} if self.cfg.token else {}
-        url = f"{self.cfg.url.rstrip('/')}/api/ns/{self.cfg.namespace}/entities/{quote(target, safe='')}"
+        root = self.cfg.url.rstrip("/")
         try:
             async with httpx.AsyncClient(headers=headers, timeout=self.cfg.timeout, transport=self.transport) as http:
-                r = await http.get(url)
+                ns = await self.projects.of_target(http, root, target)
+                r = await http.get(f"{root}/api/ns/{ns}/entities/{quote(target, safe='')}")
             if r.status_code == 404:
                 raise CatalogError(f"Lattice doesn't know {target}")
             r.raise_for_status()
             got = Target.model_validate(r.json())
+        except NotKnown as e:
+            raise CatalogError(str(e)) from e
         except (httpx.HTTPError, ValueError) as e:
             raise CatalogError(f"can't tell what {target} can do: Lattice did not answer ({type(e).__name__})") from e
         if got.id != target:  # merged: a policy that names the id it has now would not have been asked

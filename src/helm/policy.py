@@ -26,7 +26,7 @@ from fnmatch import fnmatchcase
 from math import isfinite
 from typing import Any, Literal, Protocol, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from .bus import Bus
 from .models import Command, Param
@@ -41,11 +41,22 @@ class Match(BaseModel):
     action: str = "*"
     target: str = "*"
     site: str | None = Field(None, description="Only targets at this site. What a site's setup adds always has its own")
+    _apart: frozenset[str] = PrivateAttr(default=frozenset())  # sites of other projects, which this is never about
+
+    def apart_from(self, sites: frozenset[str]) -> Match:
+        """The same match, but for no target at these sites. One that names its site has said which it is about."""
+        out = self.model_copy()
+        out._apart = frozenset() if self.site is not None else sites
+        return out
+
+    def about(self, site: str) -> bool:
+        """Whether this can be about a target at a site."""
+        return self.site in (None, site) and site not in self._apart
 
     def fits(self, cmd: Command) -> bool:
         """Whether this is about a command. One whose site isn't known fits too: see ``first``."""
         return (any(fnmatchcase(name, self.action) for name in cmd.names) and fnmatchcase(cmd.target, self.target)
-                and (self.site is None or cmd.site is None or cmd.site == self.site))
+                and (cmd.site is None or self.about(cmd.site)))
 
     def unsure(self, cmd: Command) -> bool:
         return self.site is not None and cmd.site is None

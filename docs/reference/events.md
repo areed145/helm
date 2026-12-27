@@ -1,7 +1,8 @@
 # Events on Relay
 
 Each audit step is also written to the outbox in the same transaction and published as
-`control.<site>.command.<event>`. Every event carries the target as its entity and the command's correlation id.
+`control.<site>.command.<event>`. Every event carries the target as its entity and the command's
+correlation id, and `data.site` says where the target is when Helm knows: the subject names only where Helm runs.
 
 Helm follows Relay's [correlation rule](https://areed145.github.io/relay/explanation/envelope/): a command requested
 from a case carries the `correlation` it was given (the case's), so the alert, the case and the command share one

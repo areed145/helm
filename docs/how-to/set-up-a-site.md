@@ -8,6 +8,7 @@ to every piece of Ops OS at once, use Relay's
 
 ```yaml
 # hewie.yaml
+namespace: home                       # the Lattice namespace with its things; the node's when left out
 policies:
   - name: hewie-pumps
     match: {action: "pump.*"}
@@ -41,6 +42,26 @@ roles: {adam: [owner]}
 3. Send it again without `dry_run`.
 
 To change the site, send the whole setup again: it replaces the old one, so what you left out is gone.
+
+## Several projects on one node
+
+A project is a Lattice namespace and the sites whose things are in it. A setup's `namespace` says which project its site is part
+of. One that says none, a site with no setup, and the config file itself are in the node's own project, `lattice.namespace`.
+
+```yaml
+# northfield.yaml
+namespace: field
+place: "site=northfield"              # what the site itself is in Lattice; lattice.scheme and the site's name when left out
+```
+
+- **The file's rules are for the node's own project.** A command to a thing in another goes by its own site's policies and
+  routes, or is refused, even when a policy in the file allows everything.
+- **Helm asks which namespace has the target**, once a setup names another. A target that none has, that two have, or that Lattice
+  doesn't answer for is refused. A thing of the node's own project that is at no site goes by the file's rules as before.
+- **`lattice.hierarchy` is the node's own project's.** Another goes by the hierarchy its ontology chooses.
+
+A role in the config file counts in every project, since it counts at every site. An adapter can be used by any site's
+routes, so give a project that isn't real only adapters that reach nothing real.
 
 ## How it fits with what is there
 
