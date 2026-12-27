@@ -54,6 +54,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Helm doesn't start when the config file it was given isn't there (areed145/relay#422). It ran on its defaults, without the token the
+  file asks for. The image names `/etc/helm/helm.yaml`: to run it without a file, set `HELM_CONFIG` to nothing.
 - Two Helms on one Postgres keep one audit chain (#68). Both could add an entry after the same one, and `/audit/verify` then said the
   log was changed.
 - A hold on a thing follows it when Lattice merges it into another (#67). A command to the id it became was not held. While an entity is on
