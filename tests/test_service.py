@@ -288,3 +288,19 @@ async def test_a_blocked_command_isnt_tried_again_under_its_key(svc: HelmService
     c = await svc.request("ent_PORCH", "valve.open", requested_by="service:dispatch", key="task_2")
     assert c.state is CommandState.BLOCKED
     assert (await svc.request("ent_PORCH", "valve.open", requested_by="service:dispatch", key="task_2")).id == c.id
+
+
+async def test_the_hourly_limit_counts_from_when_a_command_ran(monkeypatch: pytest.MonkeyPatch) -> None:
+    policy = {"name": "starts", "match": {"action": "pump.*"}, "approvals": 1, "approvers": ["owners"], "max_per_hour": 1}
+    svc = HelmService(config(policies=[policy]), Database("memory"), MemoryBus("helm", "lake"))
+    asked, owners = now(), {"roles": ["owners"]}
+    first = await svc.request("ent_01J8ZPUMP", "pump.start", requested_by="cal")
+    monkeypatch.setattr("helm.service.now", lambda: asked + timedelta(minutes=50))
+    monkeypatch.setattr("helm.audit.now", lambda: asked + timedelta(minutes=50))
+    assert (await svc.approve(first.id, "adam", **owners)).state is CommandState.SUCCEEDED
+    monkeypatch.setattr("helm.service.now", lambda: asked + timedelta(minutes=65))
+    second = await svc.request("ent_01J8ZPUMP", "pump.start", requested_by="cal")
+    assert second.state is CommandState.BLOCKED and "per hour" in second.reasons[0]
+    monkeypatch.setattr("helm.service.now", lambda: asked + timedelta(minutes=111))
+    third = await svc.request("ent_01J8ZPUMP", "pump.start", requested_by="cal")
+    assert third.state is CommandState.PENDING

@@ -23,6 +23,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The review check on a pull request fails when nothing was reviewed, and the drills job runs every drill in Relay's `drill/`
+  (areed145/relay#406).
 - The files every piece's terminal console shares are Relay's latest: a console can open with a person's own sign-in
   (areed145/relay#368). Nothing here uses it yet.
 - What a site's setup adds is for that site only (areed145/relay#342). Its policies and routes fit targets that Lattice has there, and its
@@ -49,6 +51,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `max_per_hour` counts from when a command ran, not from when it was asked for (#64). One that waited long for its approval was not
+  counted, so another could run right after it.
 - Helm won't start with a secret such as `"p-${NAME}"` or `"${NAME:-}"` (areed145/relay#231). A variable has to be the whole
   value: with anything around it, the text in the file was taken as the secret. `nats.password` and `nats.token` read
   the environment too (areed145/relay#227), and one whose variable isn't set is an error.
