@@ -7,13 +7,16 @@ from typing import Any
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from textual.widgets import Static
 
 from helm.app import create_app
 from helm.bus import MemoryBus, own_registry
 from helm.config import Config
+from helm.console import Server
 from helm.db import Database
 from helm.service import CommandError, HelmService
 from helm.setups import Setup, SetupError
+from helm.tui import HelmConsole
 
 from .conftest import calls
 
@@ -300,3 +303,79 @@ async def test_somebody_of_a_real_site_is_not_made_up() -> None:
     svc, _ = node()
     svc.set_up("pad7", Setup.model_validate(PAD), "adam")
     assert (await svc.request("ent_LAMP", "light.turn_on", requested_by="nora")).state == "succeeded"
+
+
+async def two() -> tuple[HelmService, dict[str, str]]:
+    """A house where one light waits for a yes, and an exercise at a field with three valves that do."""
+    asks = {"name": "ask", "match": {"action": "light.*"}, "approvals": 1, "approvers": ["owner"]}
+    svc, _ = node(
+        adapters=FILE["adapters"] | {"sim": {"type": "log", "exercise": True}}, policies=[asks, *FILE["policies"]]
+    )
+    pretend = PAD | {"exercise": True, "routes": [{"match": {"action": "valve.*"}, "adapter": "sim"}]}
+    svc.set_up("pad7", Setup.model_validate(pretend), "adam")
+    lamp = await svc.request("ent_LAMP", "light.turn_on", requested_by="bea")
+    valves = [await svc.request("ent_VALVE", "valve.open", requested_by="bea") for _ in range(3)]
+    return svc, {"lamp": lamp.id, "valve": valves[0].id}
+
+
+async def test_each_list_can_be_of_one_project() -> None:
+    svc, ids = await two()
+    await svc.hold("adam", command_id=ids["valve"])
+    await svc.hold("adam", target="ent_VALVE")
+    await svc.hold("adam", site="lake")
+    await svc.preview("ent_VALVE", "valve.open", {}, requested_by="bea")
+    api = TestClient(create_app(svc.cfg, svc))
+
+    def got(path: str, **ask: Any) -> list[Any]:
+        r = api.get(path, params=ask)
+        assert r.status_code == 200, r.text
+        return list(r.json())
+
+    home, field = got("/api/projects")
+    assert home == {"name": "home", "sites": ["lake"], "exercise": False, "own": True, "open": 1, "urgent": 0}
+    assert field == {"name": "field", "sites": ["pad7"], "exercise": True, "own": False, "open": 3, "urgent": 0}
+    # the newest one alone, however many newer ones the field has
+    assert [c["id"] for c in got("/commands", project="home", limit=1)] == [ids["lamp"]]
+    assert len(got("/commands", project="field", state="pending")) == 3 and len(got("/commands", project="field", limit=2)) == 2
+    assert [h["site"] for h in got("/holds", project="home")] == ["lake"] and len(got("/holds", project="field")) == 2
+    assert [p["name"] for p in got("/api/policies", project="home")] == ["ask", "house"]
+    assert [p["name"] for p in got("/api/policies", project="field")] == ["valves"]
+    assert got("/api/setups", project="home") == [] and len(got("/api/setups", project="field")) == 1
+    rows = {p: got("/audit", project=p) for p in ("home", "field")}
+    assert sorted(r["seq"] for p in rows.values() for r in p) == [r["seq"] for r in got("/audit")], "each is in one project"
+    assert {r["command_id"] for r in rows["home"]} == {ids["lamp"], got("/holds", project="home")[0]["id"]}
+    assert {"previewed", "setup_changed", "hold_placed"} <= {r["event"] for r in rows["field"]}
+    assert [r["seq"] for r in got("/audit", project="field", limit=2)] == [r["seq"] for r in rows["field"]][-2:]
+    assert got("/commands", project="no-such") == []
+
+
+async def test_one_project_has_nothing_to_pick() -> None:
+    svc = HelmService(Config.model_validate(FILE | {"lattice": None}), Database("memory"), MemoryBus("helm", "lake"))
+    [only] = TestClient(create_app(svc.cfg, svc)).get("/api/projects").json()
+    assert (only["name"], only["sites"], only["own"]) == ("home", ["lake"], True)
+
+
+async def test_the_console_opens_on_the_nodes_own_and_n_picks_another() -> None:
+    svc, _ = await two()
+    server = Server("http://helm", None, httpx.ASGITransport(app=create_app(svc.cfg, svc)))
+    app = HelmConsole(server, splash=False, tab="commands")
+    async with app.run_test(size=(120, 40)) as pilot:
+
+        def line() -> str:
+            return str(app.query_one("#commands .choices", Static).render())
+
+        async def until(n: int) -> None:
+            for _ in range(200):
+                await pilot.pause(0.02)
+                if len(app.rows["commands"]) == n:
+                    return
+            raise AssertionError(f"{len(app.rows['commands'])} commands, not {n}")
+
+        await until(1)
+        assert "home ▾" in line() and "●" not in line()
+        await pilot.press("N", "down", "enter")
+        await until(3)
+        assert "field ▾" in line() and "● home: 1 command waits for approval" in line()
+        await pilot.press("N", "end", "enter")
+        await until(4)
+        assert "all ▾" in line() and "●" not in line()

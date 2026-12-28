@@ -27,11 +27,20 @@ Assistant entity, or else its Lattice id.
 | `↑` `↓`, `tab` | Move; to the detail, to scroll it, and back |
 | `/`, `esc` | Show only rows with these words; clear that |
 | `w` | On Commands: show only those that wait for approval, and all of them again |
+| `N` | Another project, or all of them, where this Helm [has several](#projects) |
 | `0` | Go to another piece of Ops OS, once `OPS_OS_LINKS` [says where they are](https://areed145.github.io/relay/reference/console/#going-to-another-piece) |
 | `r`, `?`, `q` | Refresh, show the keys, quit |
 
 A column that is empty in every row isn't shown. Lists are read again every 5 seconds. Helm checks its whole audit log each time it is asked how it is, so Home asks once a
 minute; `r` asks at once.
+
+## Projects
+
+Where one Helm acts in several [projects](https://areed145.github.io/relay/ops-os/projects/), each tab shows one of them, and the line
+at its top says which. `N`, or a tap on that line, lists them all with how many commands wait for approval in each. The console
+always opens on the node's own project. While you look at another, the line says so when a command waits in one that is real; an
+exercise doesn't call, but its count is in the list. The config file's policies are the own project's. What Helm can't place, such as
+a command to a thing that Lattice doesn't know, is there too. With one project there is no line and no key.
 
 ## In the browser
 
