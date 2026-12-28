@@ -12,7 +12,7 @@ from helm.app import create_app
 from helm.bus import MemoryBus, own_registry
 from helm.config import Config
 from helm.db import Database
-from helm.service import HelmService
+from helm.service import CommandError, HelmService
 from helm.setups import Setup, SetupError
 
 from .conftest import calls
@@ -240,3 +240,63 @@ def test_two_sites_of_a_project_cant_go_up_different_ways() -> None:
         svc.set_up("pad8", Setup.model_validate({"namespace": "field", "hierarchy": "routes"}), "adam")
     with pytest.raises(SetupError, match="lattice.hierarchy in the config file"):
         svc.set_up("dock", Setup.model_validate({"hierarchy": "location"}), "adam")
+
+
+def practice(**roles: list[str]) -> HelmService:
+    """A house, and a made-up field that nora works at."""
+    svc, _ = node(adapters=FILE["adapters"] | {"sim": {"type": "log", "exercise": True}},
+                  policies=[{"name": "house", "match": {"action": "*"}, "approvals": 1}])
+    setup = PAD | {"exercise": True, "routes": [{"match": {"action": "valve.*"}, "adapter": "sim"}],
+                   "roles": {"nora": ["operator"], "omar": ["operator"], **roles}}
+    svc.set_up("pad7", Setup.model_validate(setup), "adam")
+    return svc
+
+
+MADE_UP = "nora is made up for the exercise at pad7"
+
+
+async def test_a_made_up_person_asks_for_nothing_real() -> None:
+    svc = practice()
+    seen = await svc.preview("ent_LAMP", "light.turn_on", requested_by="nora")
+    assert not seen["allowed"] and any(MADE_UP in r for r in seen["reasons"])
+    lamp = await svc.request("ent_LAMP", "light.turn_on", requested_by="nora")
+    assert lamp.state == "blocked" and lamp.reasons == [f"{MADE_UP}, and ent_LAMP is at lake, which is real"]
+    valve = await svc.request("ent_VALVE", "valve.open", requested_by="nora")
+    assert valve.state == "pending" and (await svc.approve(valve.id, "omar")).state == "succeeded"
+
+
+async def test_a_made_up_person_decides_and_stops_nothing_real() -> None:
+    svc = practice()
+    lamp = await svc.request("ent_LAMP", "light.turn_on", requested_by="adam")
+    hold = await svc.hold("adam", target="ent_LAMP")
+    for does in (
+        svc.approve(lamp.id, "nora"),
+        svc.reject(lamp.id, "nora", "No"),
+        svc.reassign(lamp.id, "nora", "adam"),
+        svc.hold("nora", command_id=lamp.id),
+        svc.hold("nora", target="ent_LAMP"),
+        svc.hold("nora", site="lake"),
+        svc.lift(hold.id, "nora", "It is fine"),
+    ):
+        with pytest.raises(CommandError, match=MADE_UP):
+            await does
+    assert svc.get(lamp.id).state == "pending" and [h.id for h in svc.holds.active()] == [hold.id]
+    for scope in ({"target": "ent_VALVE"}, {"site": "pad7"}):
+        await svc.lift((await svc.hold("nora", **scope)).id, "nora", "Done")
+
+
+async def test_whoever_is_real_takes_part_in_an_exercise_and_keeps_the_house() -> None:
+    svc = practice(adam=["operator"], kim=["operator"])
+    valve = await svc.request("ent_VALVE", "valve.open", requested_by="nora")
+    assert (await svc.approve(valve.id, "adam")).state == "succeeded"
+    assert (await svc.request("ent_LAMP", "light.turn_on", requested_by="adam")).state == "pending"
+    # only the exercise names kim, but she signed in, so the provider knows her
+    assert (await svc.request("ent_LAMP", "light.turn_on", requested_by="kim", requested_by_id="u-7")).state == "pending"
+    assert (await svc.request("ent_LAMP", "light.turn_on", requested_by="kim")).state == "blocked"
+    assert (await svc.request("ent_LAMP", "light.turn_on", requested_by="bea")).state == "pending"  # nothing here names her
+
+
+async def test_somebody_of_a_real_site_is_not_made_up() -> None:
+    svc, _ = node()
+    svc.set_up("pad7", Setup.model_validate(PAD), "adam")
+    assert (await svc.request("ent_LAMP", "light.turn_on", requested_by="nora")).state == "succeeded"
