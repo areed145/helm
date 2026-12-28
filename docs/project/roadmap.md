@@ -24,7 +24,7 @@ labeled `helm`. The [Ops OS roadmap](https://areed145.github.io/relay/ops-os/roa
 ## Next steps
 
 1. **Home first** ([relay#19](https://github.com/areed145/relay/issues/19)): the `homeassistant` adapter at the lake
-   house. The kitchen lights and Hewie's work. What is left is a lock behind an approval.
+   house. The kitchen lights and a light at Hewie work. What is left is a lock behind an approval.
 2. **Entity mapping from Lattice** ([relay#20](https://github.com/areed145/relay/issues/20)): look up the Home
    Assistant entity for a Lattice id instead of a fixed map. Built.
 3. **A state interlock** ([relay#21](https://github.com/areed145/relay/issues/21)) that reads current equipment state

@@ -5,16 +5,14 @@ What Helm doesn't cover yet, and the questions still open. Gaps that span pieces
 
 ## Not covered yet
 
-- **One site's policies and roles apply at every site** ([relay#342](https://github.com/areed145/relay/issues/342)). With two
-  sites on one Helm, the first site's rule and approvers can decide for the second.
 - **Who approves is taken on trust until sign-in is on.** With `sign_in`, a person's name and roles come from a verified
   sign-in. Without it, roles come from `roles:` in config and the approver's name from the request body ([relay#35](https://github.com/areed145/relay/issues/35)).
 - **No interlock sees equipment state.** `window`, `lockout` and `site_reachable` know the time, a flag and whether the site is heard, not whether the door is
   open ([relay#21](https://github.com/areed145/relay/issues/21)).
 - **Nobody is told a command is waiting unless a page rule says so.** Dispatch can page for one. The lake's setup only pages
   for a command that expired, and an approval isn't a task for anyone ([relay#23](https://github.com/areed145/relay/issues/23)).
-- **No real device yet.** A Helm that may switch nothing is installed at the lake house. Home Assistant has only been
-  tested against a pretend house ([relay#19](https://github.com/areed145/relay/issues/19)).
+- **Few real devices yet.** At the lake, Helm switches lights at both houses. Hewie's thermostat is set up and hasn't had a command yet, and no
+  lock is ([relay#19](https://github.com/areed145/relay/issues/19)).
 - **Manual control isn't seen.** Helm doesn't know that a person has just switched the same thing by hand
   ([relay#57](https://github.com/areed145/relay/issues/57)).
 
