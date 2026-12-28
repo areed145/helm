@@ -350,6 +350,13 @@ class HelmService:
         matches = [p.match for p in self.policies.policies] + [r.match for r in self.cfg.routes]
         return {m.site for m in matches if m.site}
 
+    async def where(self, target: str) -> str | None:
+        """The site a target is at, for lists. None when that can't be told now."""
+        try:
+            return await self._where(target)
+        except NotKnown:
+            return None
+
     async def _where(self, target: str) -> str | None:
         """The site a target is at, read again each time. None when nothing here depends on it, or when it can't be told."""
         self._catch_up()
@@ -432,6 +439,7 @@ class HelmService:
         out = await (self._foresee_catalog(cmd) if self.catalog.covers(action) else self._foresee(cmd))
         self.audit.append(cmd.id, requested_by, "previewed", {"target": target, "action": action,
                                                               "params": cmd.params, "reasons": out["reasons"]}
+                          | ({"site": cmd.site} if cmd.site else {})
                           | ({"call": out["call"]} if out.get("call") else {}))
         return out
 

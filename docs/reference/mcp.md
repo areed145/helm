@@ -12,7 +12,8 @@ claude mcp add helm -- helm mcp -c /etc/helm/helm.yaml
 | `preview` | Dry run a command; changes nothing |
 | `request_command` | Ask for a command; it runs at once only if its policy needs no approval |
 | `get_command` | One command with its audit trail |
-| `pending_commands` | Commands waiting for approval, with the holds on them |
+| `list_projects` | The projects this Helm acts in, whether each is an exercise, and how many commands wait for approval there |
+| `pending_commands` | Commands waiting for approval, with the holds on them, of every `project` or one |
 | `actions_for` | What can be asked of one entity now, each with what a preview says and the values it needs |
 | `catalog` | The [catalog's](../explanation/catalog.md) actions, or those for one `target` with what would stop each now |
 | `get_measures` | [How the commands](../explanation/commands.md#measures) of the last `days` went |

@@ -7,6 +7,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- One project at a time (areed145/relay#553). Where one Helm acts in several, `N` in the console picks one, or all of them, from a line at the top
+  of each tab. It opens on the node's own, and says when a command waits for approval in another that is real. `GET /api/projects` and the
+  MCP tool `list_projects` list them, and commands, holds, the audit log, policies and setups take `project=`. A preview's audit row says the
+  `site` its target is at.
 - Somebody made up for an exercise can't act on what is real (areed145/relay#493). A command they ask for there is `blocked`, and they
   can't approve, reject, hold, lift or be given one. Whoever signed in, or has a role in the config file or at a real site, may do both.
 - A command and a hold say whether they are an exercise's (#95): `exercise` in `GET /commands`, `GET /commands/{id}`, `GET /holds` and the MCP

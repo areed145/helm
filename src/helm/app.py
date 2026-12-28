@@ -11,7 +11,7 @@ import logging
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Annotated, Any
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query
@@ -19,6 +19,7 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field, model_validator
 
 from . import __version__
+from .by_project import MOST, ByProject
 from .catalog import CatalogError
 from .config import Config
 from .db import Database
@@ -101,6 +102,9 @@ async def call(fn: Callable[[], Awaitable[Command | Hold]]) -> dict[str, Any]:
         raise HTTPException(409, str(e)) from e
 
 
+Project = Annotated[str | None, Query(min_length=1, description="Only of this project, as GET /api/projects names it")]
+
+
 def found(fn: Callable[[], Stored]) -> Stored:
     try:
         return fn()
@@ -169,13 +173,20 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
         approval took."""
         return svc.measures(days).model_dump(mode="json")
 
+    @app.get("/api/projects", summary="The projects this Helm acts in")
+    async def projects(who: Reader) -> list[dict[str, Any]]:
+        """Each is a namespace in Lattice (``name``) and its ``sites``; ``own`` is this node's. ``open`` counts the commands that
+        wait for approval there."""
+        return ByProject(svc).listed()
+
     @app.get("/api/policies")
-    async def policies(who: Reader) -> list[dict[str, Any]]:
-        return [p.model_dump(mode="json") for p in svc.in_force()]
+    async def policies(who: Reader, project: Project = None) -> list[dict[str, Any]]:
+        return [p.model_dump(mode="json") for p in (ByProject(svc).policies(project) if project else svc.in_force())]
 
     @app.get("/api/setups", summary="What each site adds to this node")
-    async def setups(who: Reader) -> list[dict[str, Any]]:
-        return [s.model_dump(mode="json", exclude_unset=True) for s in svc.setups.all()]
+    async def setups(who: Reader, project: Project = None) -> list[dict[str, Any]]:
+        rows = ByProject(svc).setups(project) if project else svc.setups.all()
+        return [s.model_dump(mode="json", exclude_unset=True) for s in rows]
 
     @app.get("/api/setups/{site}", summary="What one site adds")
     async def setup(who: Reader, site: str) -> dict[str, Any]:
@@ -226,8 +237,10 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
     @app.get("/commands")
     async def commands(who: Reader, state: CommandState | None = None, target: str | None = None,
                        owner: str | None = None, key: str | None = None,
-                       limit: int = Query(100, ge=1, le=1000)) -> list[dict[str, Any]]:
-        return await svc.shown(svc.commands(state, target, limit, owner, key))
+                       project: Project = None, limit: int = Query(100, ge=1, le=1000)) -> list[dict[str, Any]]:
+        which: dict[str, Any] = {"state": state, "target": target, "owner": owner, "key": key}
+        rows = ByProject(svc).commands(project, limit, **which) if project else svc.commands(limit=limit, **which)
+        return await svc.shown(rows)
 
     @app.get("/commands/{command_id}")
     async def command(who: Reader, command_id: str, by: str | None = None) -> dict[str, Any]:
@@ -272,9 +285,11 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
         return await svc.actions(target, name if May.DECIDE in who.may else "", who.roles)
 
     @app.get("/holds")
-    async def holds(who: Reader, active: bool = True, limit: int = Query(100, ge=1, le=1000)) -> list[dict[str, Any]]:
+    async def holds(who: Reader, active: bool = True, project: Project = None,
+                    limit: int = Query(100, ge=1, le=1000)) -> list[dict[str, Any]]:
         """What is on hold now, newest first; with ``active=false``, holds that ended too."""
-        return await svc.shown_holds(svc.holds.active()[:limit] if active else svc.holds.all(limit))
+        rows = svc.holds.active() if active else svc.holds.all(MOST if project else limit)
+        return await svc.shown_holds((await ByProject(svc).holds(project, rows) if project else rows)[:limit])
 
     @app.post("/holds", status_code=201)
     async def hold(who: Decider, body: HoldIn) -> dict[str, Any]:
@@ -291,8 +306,9 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
         return await call(lambda: svc.lift(hold_id, by, body.reason, override=body.override, roles=who.roles, by_id=who.id))
 
     @app.get("/audit")
-    async def audit(who: Reader, command: str | None = None, limit: int = Query(200, ge=1, le=5000)) -> list[dict[str, Any]]:
-        return svc.audit.entries(command, limit)
+    async def audit(who: Reader, command: str | None = None, project: Project = None,
+                    limit: int = Query(200, ge=1, le=5000)) -> list[dict[str, Any]]:
+        return await ByProject(svc).audit(project, limit, command) if project else svc.audit.entries(command, limit)
 
     @app.get("/audit/verify")
     async def verify(who: Reader) -> dict[str, Any]:

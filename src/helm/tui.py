@@ -10,6 +10,7 @@ phone as well as a wide terminal.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from time import monotonic
@@ -44,7 +45,7 @@ from .console import (
     Server,
     Unreachable,
 )
-from .switcher import Switching
+from .projects import Picking
 
 THEME = Theme(
     name="areed145-dark",
@@ -149,6 +150,8 @@ HELP = f"""[b {ACCENT}]Keys[/]
 [b]r[/]      refresh now
 [b]w[/]      on Commands: only those that wait
          for approval, and all again
+[b]N[/]      another project, or all of them,
+         when there are several
 [b]0[/]      go to another piece, when it is set up
 [b]q[/]      quit
 
@@ -223,11 +226,13 @@ def pane_for(title: str, tid: str) -> TabPane:
     keys += [Binding("w", "app.waiting", "waiting")] if tid == "commands" else []
     kind: type[TabPane] = type("ListPane", (TabPane,), {"BINDINGS": keys})
     table = Rows(id=f"{tid}-rows", cursor_type="row", cursor_foreground_priority="renderable")
-    return kind(title, Vertical(table, VerticalScroll(Static(id=f"{tid}-detail"), classes="page")), id=tid)
+    detail = VerticalScroll(Static(id=f"{tid}-detail"), classes="page")
+    return kind(title, Static(classes="choices"), Vertical(table, detail), id=tid)
 
 
-class HelmConsole(Switching[None]):
+class HelmConsole(Picking[None]):
     TITLE = "helm"
+    OPEN_SAYS = ("command waits for approval", "commands wait for approval")
     ENABLE_COMMAND_PALETTE = False
     CSS = f"""
     Screen {{ background: {CANVAS}; }}
@@ -281,6 +286,7 @@ class HelmConsole(Switching[None]):
         yield Header(icon="")
         with TabbedContent(initial=self.first_tab, id="tabs"):
             with TabPane("1 Home", id=HOME):
+                yield Static(classes="choices")
                 with VerticalScroll(classes="page", id="home-page"):
                     yield Static(C.dim("asking Helm"), id="home-view")
             for i, (tid, spec) in enumerate(LISTS.items(), 2):
@@ -321,7 +327,14 @@ class HelmConsole(Switching[None]):
     def on_resize(self) -> None:
         self.call_after_refresh(self._redraw)
 
+    def project_changed(self) -> None:
+        self.rows, self.at_home = {t: [] for t in LISTS}, {t: [] for t in AT_HOME}  # the other project's
+        self._redraw()
+        self.say("asking Helm")
+        self.poll()
+
     def _redraw(self) -> None:
+        self.draw_choices()
         if self.tab == HOME:
             self._draw_home()
         else:
@@ -340,6 +353,7 @@ class HelmConsole(Switching[None]):
         try:
             self.health = await self.server.get("/healthz")
             self.where = self.sub_title = f"{self.health['site']} · read only"
+            await self._read_projects()
             if tid == HOME:
                 lists = await asyncio.gather(*map(self._ask, AT_HOME.values()))
                 if monotonic() - self.info_read > INFO_S:
@@ -359,6 +373,11 @@ class HelmConsole(Switching[None]):
         except (KeyError, TypeError, AttributeError):
             self.say(f"{self.server.url} answers, but not as Helm does", BAD)
 
+    async def _read_projects(self) -> None:
+        """Which projects there are. An older Helm has none, and shows everything."""
+        with contextlib.suppress(Unreachable):
+            self.projects_read(await self.server.get("/api/projects"))
+
     async def _list(self, tid: str) -> list[Row]:
         if tid == "commands":  # one that waits is there however many newer ones there are
             waiting, newest = await asyncio.gather(self._ask(WAITING), self._ask(LISTS[tid]))
@@ -367,13 +386,13 @@ class HelmConsole(Switching[None]):
         rows = await self._ask(LISTS[tid])
         if tid == "policies":
             try:
-                rows += C.as_policies(await self.server.get("/api/setups"))
+                rows += C.as_policies(await self.server.get("/api/setups", **self.of_project))
             except Unreachable as e:  # the policies were read, so they are shown
                 self.missing = f"what each site adds isn't here: {e}"
         return rows
 
     async def _ask(self, spec: List) -> list[Row]:
-        return spec.rows(await self.server.get(spec.path, **dict(spec.params)))
+        return spec.rows(await self.server.get(spec.path, **dict(spec.params), **self.of_project))
 
     # -- drawing --
     def _draw_home(self) -> None:

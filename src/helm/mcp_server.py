@@ -16,6 +16,7 @@ import contextlib
 from collections.abc import AsyncIterator
 from typing import Any
 
+from .by_project import ByProject
 from .models import ActorKind, CommandState
 from .service import HelmService
 from .signin import Door, May
@@ -98,9 +99,16 @@ def build_server(svc: HelmService) -> Any:
         return cmd | await svc.standing(command_id) | {"audit": svc.audit.entries(command_id)}
 
     @mcp.tool
-    async def pending_commands() -> list[dict[str, Any]]:
-        """Commands waiting for approval, each with the holds on it."""
-        return await svc.shown(svc.commands(CommandState.PENDING))
+    def list_projects() -> list[dict[str, Any]]:
+        """The projects this Helm acts in: the namespace in Lattice (name), its sites, whether it is an exercise (not real), and
+        how many commands wait for approval there."""
+        return ByProject(svc).listed()
+
+    @mcp.tool
+    async def pending_commands(project: str | None = None) -> list[dict[str, Any]]:
+        """Commands waiting for approval, each with the holds on it, optionally only those of one project from list_projects."""
+        which = CommandState.PENDING
+        return await svc.shown(ByProject(svc).commands(project, 100, state=which) if project else svc.commands(which))
 
     @mcp.tool
     async def active_holds() -> list[dict[str, Any]]:
