@@ -426,9 +426,9 @@ class HelmService:
         return cmd
 
     async def preview(self, target: str, action: str, params: dict[str, Any] | None = None, *,
-                      requested_by: str = "api") -> dict[str, Any]:
+                      requested_by: str = "api", requested_by_id: str | None = None) -> dict[str, Any]:
         """A dry run: what policy applies, what would stop it, and what the adapter would send. Nothing changes."""
-        cmd = self._new(target, action, params, requested_by, "", None, None, site=await self._where(target))
+        cmd = self._new(target, action, params, requested_by, "", None, None, requested_by_id, await self._where(target))
         out = await (self._foresee_catalog(cmd) if self.catalog.covers(action) else self._foresee(cmd))
         self.audit.append(cmd.id, requested_by, "previewed", {"target": target, "action": action,
                                                               "params": cmd.params, "reasons": out["reasons"]}
@@ -437,6 +437,8 @@ class HelmService:
 
     async def _foresee(self, cmd: Command) -> dict[str, Any]:
         policy, reasons = await self._evaluate(cmd, now())
+        if why := self._apart(cmd.requested_by, cmd.requested_by_id, cmd.site, cmd.target):
+            reasons.append(why)
         would: dict[str, Any] | None = None
         expected: Expected | None = None
         if cmd.adapter:
@@ -706,6 +708,8 @@ class HelmService:
             policy, reasons = await self._evaluate(cmd, at)
         except CatalogError as e:
             policy, reasons = None, [*(await self.held(cmd)).reasons, str(e)]
+        if why := self._apart(requested_by, requested_by_id, cmd.site, target):
+            reasons.append(why)
         if cmd.adapter:
             try:
                 would = await self.adapters[cmd.adapter].dry_run(cmd.called()) or {}
@@ -769,6 +773,7 @@ class HelmService:
 
     def _may_approve(self, cmd: Command, by: str, by_id: str | None, roles: list[str] | None, site: str | None) -> None:
         """Refuse whoever could never approve this command, saying why."""
+        self._keep_apart(by, by_id, site, cmd.target)
         own = _same(by, by_id, cmd.requested_by, cmd.requested_by_id)
         if own and not cmd.own_approval:
             raise CommandError("the requester can't approve their own command")
@@ -856,6 +861,9 @@ class HelmService:
             raise CommandError(f"{by or 'nobody'} can't reassign a command: its owner can, or a service handing over their work")
         if not to or ActorKind.of(to) is not ActorKind.PERSON:
             raise CommandError("a command is reassigned to a person")
+        site = await self._site(self.get(command_id))
+        self._keep_apart(by, by_id, site, f"command {command_id}")
+        self._keep_apart(to, None, site, f"command {command_id}")
         with self.db.transaction():
             cmd = self._pending(command_id)
             if handover_id and _one(cmd.owner, to) and cmd.owners:
@@ -1245,6 +1253,25 @@ class HelmService:
         """The sites that aren't real."""
         return {s.site for s in self.setups.all() if s.setup.exercise}
 
+    def _made_up(self, person: str, person_id: str | None = None) -> str | None:
+        """The site of an exercise that somebody is made up for: only setups of exercises name them. None for a person who
+        signed in, whom the provider knows, and for whoever nothing here names."""
+        if person_id is not None or ActorKind.of(person) is not ActorKind.PERSON or person in self.file.roles:
+            return None
+        named = [s for s in self.setups.all() if person in s.setup.roles]
+        return named[0].site if named and all(s.setup.exercise for s in named) else None
+
+    def _apart(self, by: str, by_id: str | None, site: str | None, what: str) -> str | None:
+        """Why somebody can't act on ``what`` at a site: they are made up, and it is real or may be (areed145/relay#493)."""
+        if (at := self._made_up(by, by_id)) is None or site in self._exercises():
+            return None
+        where = f"{site}, which is real" if site else "a site that Helm can't tell is part of an exercise"
+        return f"{by} is made up for the exercise at {at}, and {what} is at {where}"
+
+    def _keep_apart(self, by: str, by_id: str | None, site: str | None, what: str) -> None:
+        if why := self._apart(by, by_id, site, what):
+            raise CommandError(why)
+
     async def hold(self, by: str, *, command_id: str | None = None, target: str | None = None, site: str | None = None,
                    for_work: bool = False, reason: str = "", by_id: str | None = None) -> Hold:
         """Stop one waiting command, every command to one entity, or every command at one site. Any person may. Each
@@ -1260,6 +1287,9 @@ class HelmService:
             if not target:
                 raise CommandError("a hold for work is on the equipment worked on: give a target")
             await self._known(target)
+        if self._made_up(by, by_id):
+            at = site or await (self._site(self.get(command_id)) if command_id else self._where(str(target)))
+            self._keep_apart(by, by_id, at, command_id or target or "everything")
         with self.db.transaction():
             cmd = self._pending(command_id) if command_id else None
             scope = (command_id, target, site)
@@ -1296,6 +1326,7 @@ class HelmService:
             raise CommandError("say why: lifting a hold needs its reason")
         seen = self.holds.get(hold_id)
         site = seen.site or await (self._site(self.get(seen.command_id)) if seen.command_id else self._where(str(seen.target)))
+        self._keep_apart(by, by_id, site, seen.command_id or seen.target or "everything")
         names, sure = await self._names(seen.target) if seen.target else (set(), True)
         with self.db.transaction():
             hold = self.holds.get(hold_id)

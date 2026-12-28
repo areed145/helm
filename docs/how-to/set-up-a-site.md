@@ -80,6 +80,11 @@ adapters:
   sim: {type: log, exercise: true}      # the only kind that an exercise's routes may name
 ```
 
+The people it names are made up too, so they do nothing to what is real. A command they ask for at another project's site is
+`blocked`, with why, and they can't approve, reject, hold, lift or be given one there. Where Helm can't tell the site, it takes it for
+a real one. Somebody is real, and may do both, when the node's file or a real site's setup gives them a role, when they signed in with the
+[provider](sign-in.md), or when nothing here names them.
+
 ## How it fits with what is there
 
 - **It comes last.** The first policy or route that fits a command decides. The file's come first, then each site's, in

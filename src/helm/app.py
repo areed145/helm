@@ -213,7 +213,8 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
     @app.post("/commands/preview")
     async def preview(who: Requester, body: PreviewIn) -> dict[str, Any]:
         by = who.name or body.requested_by or "api"
-        return await svc.preview(body.target, body.action, body.params, requested_by=who.named(by, "requested_by"))
+        return await svc.preview(body.target, body.action, body.params, requested_by=who.named(by, "requested_by"),
+                                 requested_by_id=who.id)
 
     @app.post("/commands", status_code=201)
     async def request(who: Requester, body: CommandIn) -> dict[str, Any]:

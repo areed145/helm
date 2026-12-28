@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Somebody made up for an exercise can't act on what is real (areed145/relay#493). A command they ask for there is `blocked`, and they
+  can't approve, reject, hold, lift or be given one. Whoever signed in, or has a role in the config file or at a real site, may do both.
 - A command and a hold say whether they are an exercise's (#95): `exercise` in `GET /commands`, `GET /commands/{id}`, `GET /holds` and the MCP
   tools, so that a screen can keep a made-up one apart from a real one.
 - A setup can say that its project isn't real (areed145/relay#455): `exercise: true`. It needs a namespace that nothing real is in, and its
