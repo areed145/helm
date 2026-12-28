@@ -418,6 +418,8 @@ class HelmService:
         about: dict[str, Any] = {"command_id": cmd.id, "target": cmd.target, "action": cmd.action, "state": cmd.state.value}
         if cmd.site:  # Relay's subject names only where Helm runs
             about["site"] = cmd.site
+        if event == "requested":  # so that nobody is paged to approve what they may not (#99)
+            about |= {"requested_by": cmd.requested_by, "own_approval": cmd.own_approval}
         return self.outbox.record(f"command.{event}", cmd.id, about | detail, entities=[cmd.target],
                                   correlation=cmd.correlation, actor=actor, eid=eid, causation=causation)
 

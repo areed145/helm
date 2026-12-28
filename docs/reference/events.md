@@ -18,7 +18,7 @@ was needed, else the last `approved`. `succeeded` and `failed` name `started`, `
 
 | Kind | When |
 |---|---|
-| `control.command.requested` | Someone asked |
+| `control.command.requested` | Someone asked: `requested_by`, and `own_approval`, whether their own approval counts if they have the role |
 | `control.command.blocked` | Policy, a limit, an interlock or the rate limit refused it |
 | `control.command.approved` | One approval was added |
 | `control.command.rejected`, `.cancelled`, `.expired` | It ended without running |

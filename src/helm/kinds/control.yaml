@@ -5,10 +5,11 @@ kinds:
   - kind: control.command.requested
     description: Someone asked for a command
     versions:
-      1: &cmd {type: object, required: [command_id, target, action, state], properties: {command_id: {type: string}, target: {type: string}, action: {type: string}, state: {type: string}, site: {type: string, description: Where the target is, when Helm knows}, call: {type: string, description: For an action from the catalog, the adapter's action that carries it out}}}
+      1: {type: object, required: [command_id, target, action, state], properties: {command_id: {type: string}, target: {type: string}, action: {type: string}, state: {type: string}, site: {type: string, description: Where the target is, when Helm knows}, call: {type: string, description: For an action from the catalog, the adapter's action that carries it out}, requested_by: {type: string, description: Who asked}, own_approval: {type: boolean, description: "Whether their own approval counts, if they have the role"}}}
   - kind: control.command.blocked
     description: Policy, a limit or an interlock refused a command
-    versions: {1: *cmd}
+    versions:
+      1: &cmd {type: object, required: [command_id, target, action, state], properties: {command_id: {type: string}, target: {type: string}, action: {type: string}, state: {type: string}, site: {type: string, description: Where the target is, when Helm knows}, call: {type: string, description: For an action from the catalog, the adapter's action that carries it out}}}
   - kind: control.command.approved
     description: One approval was added
     versions: {1: *cmd}
