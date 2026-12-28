@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
@@ -97,3 +98,12 @@ async def test_a_preview_says_whose_approval_counts() -> None:
 def test_devices_are_listed_one_by_one_for_named_roles(bad: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match="own_approval"):
         Policy.model_validate(LIGHTS | bad)
+
+
+@pytest.mark.parametrize(("target", "own"), [("ent_PORCH", True), ("ent_HALL", False)])
+async def test_whoever_pages_the_approver_can_tell_who_asked_and_whether_they_may(target: str, own: bool) -> None:
+    svc = helm()
+    c = await svc.request(target, "light.turn_on", requested_by="adam")
+    [asked] = svc.db.query("SELECT data FROM helm_events WHERE kind = 'control.command.requested' AND ref = ?", (c.id,))
+    said = json.loads(asked["data"])
+    assert (said["requested_by"], said["own_approval"]) == ("adam", own)

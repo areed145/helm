@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `control.*.command.requested` says who asked, `requested_by`, and whether their own approval counts, `own_approval` (#99), so that Dispatch
+  can page somebody else to approve it. Register the kinds at the Relay hub again.
 - One project at a time (areed145/relay#553). Where one Helm acts in several, `N` in the console picks one, or all of them, from a line at the top
   of each tab. It opens on the node's own, and says when a command waits for approval in another that is real. `GET /api/projects` and the
   MCP tool `list_projects` list them, and commands, holds, the audit log, policies and setups take `project=`. A preview's audit row says the
