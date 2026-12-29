@@ -9,6 +9,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 - A caller in `http.callers` can be for exercises only (#103): `exercises: [pad7]`. It may set up, ask for, approve and stop things at those
   sites and nowhere else, and sees only what is there. A hold in an exercise has the site in `only_at` and stops nothing outside it.
+- `POST /commands` takes `exercise: true` and answers `403` unless the target is part of an exercise (#103).
 - A setup's `namespace` is a name as Lattice has them, and what is real in Lattice is real whatever an exercise's namespace answers (#103).
 - `control.*.command.requested` says who asked, `requested_by`, and whether their own approval counts, `own_approval` (#99), so that Dispatch
   can page somebody else to approve it. Register the kinds at the Relay hub again.
