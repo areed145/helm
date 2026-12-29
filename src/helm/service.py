@@ -33,13 +33,15 @@ from .models import ActorKind, Approval, Command, CommandState, Confirmation, Co
 from .policy import Limit, Policies, Policy, first, narrow, roles_at
 from .reach import LatticeNames, LatticeSites, Projects, SiteFinder
 from .settings import TOKEN, parse_duration
-from .setups import Plan, Running, Setup, SetupStore, Stored, merge, warnings
+from .setups import NotTheirs, Plan, Running, Setup, SetupStore, Stored, merge, warnings
 
 log = logging.getLogger("helm.service")
 BEAT = 10.0  # seconds between two signs that a Helm is still carrying out a command
 UNKNOWN = "Helm stopped while this command was running, so it isn't known whether the equipment acted: look before you ask again"
 LOST = 60.0  # without a sign for this long, the Helm that was is gone
 CHECKED_IN = 1.5  # seconds for all the checks of a command somebody only looks at: a screen waits 3 for the whole answer
+
+HOLD_WAIT = 2.0  # seconds to find out where something is before it is put on hold
 
 DDL = """
 CREATE TABLE IF NOT EXISTS helm_commands (
@@ -201,6 +203,8 @@ class HelmService:
         # also of a setup that is left out: the node's own rules must not decide for its site meanwhile
         self.projects.others = {str(r["site"]): str(ns) for r in rows
                                 if (ns := r["body"].get("namespace")) and ns != self.projects.own}
+        real = {str(r["body"].get("namespace")) for r in rows if not r["body"].get("exercise")}
+        self.projects.unreal = {str(r["body"].get("namespace")) for r in rows} - real
         self.projects.places = {str(r["site"]): str(p) for r in rows if (p := r["body"].get("place"))}
         sound, left = self._sound(rows)
         self.projects.hierarchies = {str(s.namespace): s.hierarchy for s in sound.values() if s.hierarchy}
@@ -233,12 +237,29 @@ class HelmService:
                 return s
         raise LookupError(f"no setup for site {site!r}")
 
-    def set_up(self, site: str, setup: Setup, by: str, *, dry_run: bool = False) -> Plan:
+    def _for_exercise(self, site: str, only: list[str] | None, wanted: Setup | None = None) -> None:
+        """Refuse whoever is for exercises, ``only`` at some sites, anything but the setup of an exercise at one of those."""
+        if only is None:
+            return
+        if site not in only:
+            raise NotTheirs(f"this token is for the exercises at {', '.join(only)}, not for {site}")
+        is_now = next((s.setup for s in self.setups.all() if s.site == site), None)
+        if not all(s.exercise for s in (wanted, is_now) if s is not None):
+            raise NotTheirs(f"this token is for exercises, and this setup of {site} isn't one's")
+        looks = {str(s) for p in (wanted.policies if wanted else ()) for i in p.interlocks if (s := i.get("site"))}
+        if others := sorted(looks - set(only)):
+            raise NotTheirs(f"this token is for exercises, and an interlock looks at {', '.join(others)}")
+        if who := sorted(p for p in (wanted.roles if wanted else ()) if site not in (self._only_at(p) or ())):
+            raise NotTheirs(f"this token is for exercises, and {', '.join(who)} can be real: a caller made up for {site} says "
+                            "exercises in http.callers")
+
+    def set_up(self, site: str, setup: Setup, by: str, *, dry_run: bool = False, only: list[str] | None = None) -> Plan:
         """Put a site's setup to work, in place of the one it had. The same one again changes nothing. ``dry_run``
-        checks it against everything else here and says what it would do."""
+        checks it against everything else here and says what it would do. ``only`` has the sites of a caller for exercises."""
         if not TOKEN.match(site):
             raise ValueError(f"site {site!r} must be lowercase letters, digits, '-' or '_'")
         with self.db.transaction():
+            self._for_exercise(site, only, setup)
             rows = self.setups.rows()
             sound, _ = self._sound([r for r in rows if r["site"] != site])
             wanted = sound | {site: setup}
@@ -269,9 +290,10 @@ class HelmService:
             out.append(f"{lost}, so every command at {site} is refused: say what the site is there as place in the setup")
         return out
 
-    def take_down(self, site: str, by: str) -> Stored:
+    def take_down(self, site: str, by: str, *, only: list[str] | None = None) -> Stored:
         """Take away everything a site added. What only its policies allowed is refused again."""
         with self.db.transaction():
+            self._for_exercise(site, only)
             gone = self.setup(site)
             self.setups.remove(site)
             self._setup_event("removed", site, by, gone.setup)
@@ -706,6 +728,8 @@ class HelmService:
         ``causation`` is the id of the message that directly caused the request (say, the Dispatch event a step
         acted on); a person's own request has none."""
         if key and (had := self._asked(requested_by, key)):
+            if self._made_up(requested_by, requested_by_id):
+                self._keep_apart(requested_by, requested_by_id, had.site, had.id)
             return self._again(had, target, action, params)
         cmd = self._new(target, action, params, requested_by, reason, case_id, correlation, requested_by_id,
                         await self._where(target))
@@ -850,6 +874,8 @@ class HelmService:
         return cmd
 
     async def cancel(self, command_id: str, by: str, by_id: str | None = None) -> Command:
+        if self._made_up(by, by_id):
+            self._keep_apart(by, by_id, await self._site(self.get(command_id)), f"command {command_id}")
         with self.db.transaction():
             cmd = self._pending(command_id)
             if not _same(by, by_id, cmd.owner, cmd.owner_id):
@@ -1122,8 +1148,13 @@ class HelmService:
     async def held(self, cmd: Command) -> Held:
         """What holds a command now. When the target's site isn't known, a hold on any site is taken to be on it. So is any
         hold for work when it isn't known what the target is part of, and one on any thing when it isn't known what is merged."""
-        active = self.holds.active()
-        out = Held(holds=[h for h in active if on(h, cmd)], seen={h.id for h in active})
+        every = self.holds.active()
+        out = Held(seen={h.id for h in every})
+        active = [h for h in every if h.only_at in (None, cmd.site)]  # one in an exercise is on nothing real
+        unreal = cmd.site in self.exercises()
+        if unreal:  # and what is real says nothing of an exercise, also when Lattice can't tell them apart
+            active = [h for h in active if h.only_at or h.site in (None, cmd.site)]
+        out.holds = [h for h in active if on(h, cmd)]
         out.reasons = [cause(h) for h in out.holds]
         if sites := [h for h in active if h.site]:
             at = await self._site_of(cmd.target, {str(h.site) for h in sites})
@@ -1132,13 +1163,13 @@ class HelmService:
             out.reasons += [cause(h) + ("" if at else f" (and Helm can't tell which site {cmd.target} is at)") for h in here]
         if work := [h for h in active if h.for_work and not on(h, cmd)]:
             for h, part in zip(work, await self._parts(cmd.target, [str(h.target) for h in work]), strict=True):
-                if part is not False:
+                if part or (part is None and not (unreal and h.only_at is None)):
                     out.holds.append(h)
                     out.reasons.append(cause(h) + (f" ({cmd.target} is part of it)" if part else
                                                    f" (and Helm can't tell whether {cmd.target} is part of it)"))
         if others := [h for h in active if h.target and not h.for_work and not on(h, cmd)]:
             for h, same in zip(others, await self._merged(cmd.target, [str(h.target) for h in others]), strict=True):
-                if same is not False:
+                if same or (same is None and not (unreal and h.only_at is None)):
                     out.holds.append(h)
                     out.reasons.append(cause(h) + (f" ({cmd.target} is the same thing now)" if same else
                                                    f" (and Helm can't tell whether {cmd.target} is the same thing)"))
@@ -1236,20 +1267,21 @@ class HelmService:
         hold on any site or for any work counts, and so does one on any thing that Lattice may have merged with it. Call it
         inside the transaction that decides."""
         return [cause(h) for h in self.holds.active()
-                if h.id not in held.seen and (h.site or h.for_work or (h.target and self.finder) or on(h, cmd))]
+                if h.id not in held.seen and h.only_at in (None, cmd.site)
+                and (h.site or h.for_work or (h.target and self.finder) or on(h, cmd))]
 
     async def shown(self, commands: list[Command]) -> list[dict[str, Any]]:
         """Commands as a caller sees them: each with the ``holds`` on it while it waits, and whether it is an ``exercise``."""
         waiting = [c for c in commands if c.state is CommandState.PENDING]
         held = dict(zip((c.id for c in waiting), await asyncio.gather(*(self.held(c) for c in waiting)), strict=True))
-        unreal = self._exercises()
+        unreal = self.exercises()
         return [c.model_dump(mode="json") | {"exercise": c.site in unreal}
                 | {"holds": [h.model_dump(mode="json") for h in (held[c.id].holds if c.id in held else [])]} for c in commands]
 
     async def shown_holds(self, holds: list[Hold]) -> list[dict[str, Any]]:
         """Holds as a caller sees them: each says whether what it is on is an ``exercise``'s."""
         self._catch_up()
-        unreal = self._exercises()
+        unreal = self.exercises()
 
         async def site(h: Hold) -> str | None:
             if h.command_id:
@@ -1259,22 +1291,32 @@ class HelmService:
         sites = await asyncio.gather(*(site(h) for h in holds)) if unreal else [None] * len(holds)
         return [h.model_dump(mode="json") | {"exercise": at in unreal} for h, at in zip(holds, sites, strict=True)]
 
-    def _exercises(self) -> set[str | None]:
+    def exercises(self) -> set[str | None]:
         """The sites that aren't real."""
-        return {s.site for s in self.setups.all() if s.setup.exercise}
+        return {r["site"] for r in self.setups.rows() if r["body"].get("exercise")}  # one that no longer fits says so too
 
     def _made_up(self, person: str, person_id: str | None = None) -> str | None:
-        """The site of an exercise that somebody is made up for: only setups of exercises name them. None for a person who
-        signed in, whom the provider knows, and for whoever nothing here names."""
+        """The site of an exercise that somebody is made up for: only setups of exercises name them, or their token is
+        for exercises. None for a person who signed in, whom the provider knows, and for whoever nothing here names."""
+        if person_id is None and (only := self._only_at(person)) is not None:
+            return " and ".join(only)
         if person_id is not None or ActorKind.of(person) is not ActorKind.PERSON or person in self.file.roles:
             return None
-        named = [s for s in self.setups.all() if person in s.setup.roles]
-        return named[0].site if named and all(s.setup.exercise for s in named) else None
+        named = [r for r in self.setups.rows() if person in (r["body"].get("roles") or {})]
+        return str(named[0]["site"]) if named and all(r["body"].get("exercise") for r in named) else None
+
+    def _only_at(self, name: str) -> list[str] | None:
+        """The only sites a caller with its own token may act at, when it is for exercises."""
+        return next((c.exercises for c in self.file.http.callers if c.name == name), None)
 
     def _apart(self, by: str, by_id: str | None, site: str | None, what: str) -> str | None:
         """Why somebody can't act on ``what`` at a site: they are made up, and it is real or may be (areed145/relay#493)."""
-        if (at := self._made_up(by, by_id)) is None or site in self._exercises():
+        if (at := self._made_up(by, by_id)) is None:
             return None
+        if site in self.exercises():
+            if by_id is not None or (only := self._only_at(by)) is None or site in only:
+                return None
+            return f"{by} is for the exercise at {at}, and {what} is at {site}"
         where = f"{site}, which is real" if site else "a site that Helm can't tell is part of an exercise"
         return f"{by} is made up for the exercise at {at}, and {what} is at {where}"
 
@@ -1297,9 +1339,16 @@ class HelmService:
             if not target:
                 raise CommandError("a hold for work is on the equipment worked on: give a target")
             await self._known(target)
-        if self._made_up(by, by_id):
-            at = site or await (self._site(self.get(command_id)) if command_id else self._where(str(target)))
+        only_at = None
+        if self._made_up(by, by_id) or self.exercises():
+            at = site
+            try:
+                async with asyncio.timeout(HOLD_WAIT):  # stopping something never waits for a slow Lattice
+                    at = at or await (self._site(self.get(command_id)) if command_id else self._where(str(target)))
+            except TimeoutError:
+                log.warning("Lattice is slow to say where %s is, so the hold on it goes by its name", target or command_id)
             self._keep_apart(by, by_id, at, command_id or target or "everything")
+            only_at = at if at in self.exercises() else None
         with self.db.transaction():
             cmd = self._pending(command_id) if command_id else None
             scope = (command_id, target, site)
@@ -1307,6 +1356,7 @@ class HelmService:
                 if (h.command_id, h.target, h.site, h.for_work, h.by) == (*scope, for_work, by):
                     return h
             hold = new_hold(by, by_id, reason.strip(), *scope, for_work)
+            hold.only_at = only_at
             self.holds.add(hold)
             self._hold_event(hold, "placed", by, hold.reason, cmd)
         return hold

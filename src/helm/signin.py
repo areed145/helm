@@ -26,6 +26,7 @@ from pydantic import Field, field_validator, model_validator
 from .id_token import Provider, ProviderDown, SignInError, roles_in, same
 from .models import ActorKind
 from .settings import Model, env
+from .sight import Sight, fence
 
 log = logging.getLogger("helm.signin")
 
@@ -46,6 +47,8 @@ class Caller(Model):
     token: str | None = Field(None, description="Its token, normally ${ENV_VAR}; a caller without one can't get in")
     may: list[May] | None = Field(None, description="Default: a person may request and decide, any other only request. "
                                                     "Setup is only ever given by name")
+    exercises: list[str] | None = Field(None, min_length=1, description="The sites of exercises it is for, and the only ones it "
+                                                                        "may do anything at. Default: any site, real ones too")
 
     @field_validator("name")
     @classmethod
@@ -73,7 +76,7 @@ class Caller(Model):
 
     def actor(self, roles: list[str]) -> Actor:
         default = [May.REQUEST, May.DECIDE] if self.kind is ActorKind.PERSON else [May.REQUEST]
-        return Actor(self.name, self.kind, roles, frozenset(default if self.may is None else self.may))
+        return Actor(self.name, self.kind, roles, frozenset(default if self.may is None else self.may), exercises=self.exercises)
 
 
 class SignInConfig(Model):
@@ -98,6 +101,7 @@ class Actor:
     roles: list[str] | None
     may: frozenset[May]
     id: str | None = None  # the provider's own id for a person, which stays the same when their name changes
+    exercises: list[str] | None = None  # the only sites it may do anything at
 
     def named(self, given: str | None, field: str) -> str:
         """The name to record. A verified caller is itself and can't act as anyone else."""
@@ -186,6 +190,8 @@ def _needs(may: May | None = None) -> Callable[[Request], Awaitable[Actor]]:
     async def actor(request: Request) -> Actor:
         door: Door = request.app.state.door
         who = await door.who(request.headers.get("authorization", ""))
+        if who.exercises is not None:
+            fence(request, who.name, Sight(request.app.state.service, who.exercises))
         if may is not None and may not in who.may:
             if may is May.SETUP:
                 raise HTTPException(403, f"{who.name or 'this request'} may not change a site's setup: "

@@ -117,6 +117,7 @@ class Hold(BaseModel):
     site: str | None = Field(None, description="The site it is on: no command to anything there runs")
     for_work: bool = Field(False, description="Someone is working on the target: "
                                               "what is part of it is held too, and it is theirs to lift")
+    only_at: str | None = Field(None, description="The site of the exercise it is part of: it stops nothing anywhere else")
     by: str
     by_id: str | None = Field(None, description="The sign-in provider's id for them, when they signed in")
     reason: str = ""

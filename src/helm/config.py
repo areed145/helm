@@ -48,6 +48,13 @@ class Config(NodeConfig):
     catalog: dict[str, CatalogInterface] = Field(default_factory=dict)
 
     @model_validator(mode="after")
+    def _practice(self) -> Config:
+        for c in self.http.callers:
+            if self.site in (c.exercises or ()):
+                raise ValueError(f"{c.name} is for exercises, and {self.site} is this node's own site, which is real")
+        return self
+
+    @model_validator(mode="after")
     def _catalog(self) -> Config:
         check(self.catalog, self.lattice is not None)
         return self

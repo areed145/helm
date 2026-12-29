@@ -288,7 +288,8 @@ async def test_over_mcp_everyone_is_an_agent() -> None:
 
 
 async def test_over_mcp_http_an_agent_needs_its_own_token() -> None:
-    cfg = config(http={"callers": [*CALLERS, {"name": "adam", "token": "adam-t"}]})
+    cfg = config(http={"callers": [*CALLERS, {"name": "adam", "token": "adam-t"},
+                                       {"name": "agent:drill", "token": "drill-t", "exercises": ["pad7"]}]})
     svc = HelmService(cfg, Database("memory"), MemoryBus())
     app = build_server(svc).http_app(stateless_http=True, json_response=True)
 
@@ -298,7 +299,7 @@ async def test_over_mcp_http_an_agent_needs_its_own_token() -> None:
                 "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}})
 
     async with app.router.lifespan_context(app):
-        for bad in ("nope", "adam-t"):  # a person's own token isn't an agent's
+        for bad in ("nope", "adam-t", "drill-t"):  # a person's own token isn't an agent's, and one for exercises has HTTP only
             assert (await call(bad, "policies")).status_code == 401
         ok = await call("seer-t", **DOOR, reason="x")
         assert ok.status_code == 200 and not ok.json()["result"].get("isError"), ok.text

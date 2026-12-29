@@ -85,6 +85,18 @@ The people it names are made up too, so they do nothing to what is real. A comma
 a real one. Somebody is real, and may do both, when the node's file or a real site's setup gives them a role, when they signed in with the
 [provider](sign-in.md), or when nothing here names them.
 
+Give a caller that is there for exercises only the sites it is for. It can then set up those sites, as exercises, and act there,
+and nowhere else. It sees only the commands and holds there. The setups it sends name only people who are callers for that exercise too:
+
+```yaml
+http:
+  callers:
+    - {name: "service:practice", token: "${PRACTICE_TOKEN}", may: [setup], exercises: [pad7]}
+    - {name: nora, token: "${NORA_TOKEN}", exercises: [pad7]}
+```
+
+Such a caller has the HTTP API only, not MCP. A hold on anything in an exercise stops nothing outside it.
+
 ## How it fits with what is there
 
 - **It comes last.** The first policy or route that fits a command decides. The file's come first, then each site's, in
