@@ -45,6 +45,7 @@ class CommandIn(BaseModel):
     causation: str | None = None
     key: str | None = Field(None, min_length=1, max_length=200, description="Asking again with the same key gives the command "
                                                                             "already asked for with it, and makes no other")
+    exercise: bool = Field(False, description="Asked for in an exercise, so refused unless the target is part of one")
 
 
 class PreviewIn(BaseModel):
@@ -240,7 +241,8 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
     @app.post("/commands", status_code=201)
     async def request(who: Requester, body: CommandIn) -> dict[str, Any]:
         by = who.named(body.requested_by, "requested_by")
-        await Sight(svc, who.exercises).about(who.name, body.target)
+        only = sorted(svc.exercises()) if body.exercise and who.exercises is None else who.exercises
+        await Sight(svc, only).about(who.name if only is who.exercises else "this command", body.target)
         return await call(lambda: svc.request(body.target, body.action, body.params, requested_by=by, requested_by_id=who.id,
                                               reason=body.reason, case_id=body.case_id, correlation=body.correlation,
                                               causation=body.causation, key=body.key))

@@ -1291,7 +1291,7 @@ class HelmService:
         sites = await asyncio.gather(*(site(h) for h in holds)) if unreal else [None] * len(holds)
         return [h.model_dump(mode="json") | {"exercise": at in unreal} for h, at in zip(holds, sites, strict=True)]
 
-    def exercises(self) -> set[str | None]:
+    def exercises(self) -> set[str]:
         """The sites that aren't real."""
         return {r["site"] for r in self.setups.rows() if r["body"].get("exercise")}  # one that no longer fits says so too
 

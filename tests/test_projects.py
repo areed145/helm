@@ -571,3 +571,12 @@ async def test_work_on_an_exercises_equipment_holds_its_parts_whoever_says_so() 
     older = hold.model_dump(mode="json") | {"only_at": None}
     svc.db.execute("UPDATE helm_holds SET body = ?", (dumps(older),))
     assert [h.id for h in (await svc.held(valve)).holds] == [hold.id]
+
+
+async def test_what_is_asked_for_in_an_exercise_reaches_only_one() -> None:
+    svc = shared()
+    api = TestClient(create_app(svc.file, svc), headers={"Authorization": "Bearer c"})
+    lamp = {"target": "ent_LAMP", "action": "light.turn_on", "reason": "r"}
+    assert api.post("/commands", json=lamp | {"exercise": True}).status_code == 403 and svc.commands() == []
+    assert api.post("/commands", json=lamp | {"target": "ent_VALVE", "action": "valve.open", "exercise": True}).status_code == 201
+    assert api.post("/commands", json=lamp).status_code == 201
