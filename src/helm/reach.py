@@ -57,6 +57,7 @@ class Projects:
     def __init__(self, own: str = "") -> None:
         self.own = own
         self.others: dict[str, str] = {}  # each site that is in another project, and its namespace
+        self.unreal: set[str] = set()  # those of exercises
         self.places: dict[str, str] = {}  # what a site's setup says is the site itself: ``site=pad7``
         self.hierarchies: dict[str, str] = {}  # another namespace, and the hierarchy a setup says leads up to its sites
 
@@ -64,18 +65,23 @@ class Projects:
         return self.others.get(site, self.own)
 
     async def of_target(self, http: httpx.AsyncClient, root: str, target: str) -> str:
-        """The one namespace that has a target, or ``NotKnown``: one that several have could be either thing."""
+        """The one namespace that has a target, or ``NotKnown``: one that several have could be either thing. What something real
+        has is real, whatever an exercise's namespace answers."""
         if not self.others:
             return self.own
-        names = list(dict.fromkeys([self.own, *self.others.values()]))
-        got = await asyncio.gather(*(http.get(f"{root}/api/ns/{n}/entities/{quote(target, safe='')}") for n in names))
-        for r in got:
-            if r.status_code != 404:
-                r.raise_for_status()
-        have = [n for n, r in zip(names, got, strict=True) if r.status_code != 404]
-        if len(have) != 1:
-            raise NotKnown(f"Lattice has {target} in {' and '.join(have)}" if have else f"Lattice doesn't know {target}")
-        return have[0]
+        names = dict.fromkeys([self.own, *self.others.values()])
+        for some in ([n for n in names if n not in self.unreal], [n for n in names if n in self.unreal]):
+            at = [f"{root}/api/ns/{quote(n, safe='')}/entities/{quote(target, safe='')}" for n in some]
+            got = await asyncio.gather(*(http.get(url) for url in at))
+            for r in got:
+                if r.status_code != 404:
+                    r.raise_for_status()
+            have = [n for n, r in zip(some, got, strict=True) if r.status_code != 404]
+            if len(have) > 1:
+                raise NotKnown(f"Lattice has {target} in {' and '.join(have)}")
+            if have:
+                return have[0]
+        raise NotKnown(f"Lattice doesn't know {target}")
 
 
 class SiteFinder(Protocol):

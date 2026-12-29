@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import httpx
@@ -13,7 +14,7 @@ from helm.app import create_app
 from helm.bus import MemoryBus, own_registry
 from helm.config import Config
 from helm.console import Server
-from helm.db import Database
+from helm.db import Database, dumps
 from helm.service import CommandError, HelmService
 from helm.setups import Setup, SetupError
 from helm.tui import HelmConsole
@@ -379,3 +380,203 @@ async def test_the_console_opens_on_the_nodes_own_and_n_picks_another() -> None:
         await pilot.press("N", "end", "enter")
         await until(4)
         assert "all ▾" in line() and "●" not in line()
+
+
+def test_a_caller_for_an_exercise_acts_only_there() -> None:
+    callers = [
+        {"name": "service:practice", "token": "p", "may": ["setup"], "exercises": ["pad7"]},
+        {"name": "service:onboard", "token": "o", "may": ["setup"]},
+        {"name": "nora", "token": "n", "exercises": ["pad7"]},
+        {"name": "agent:drill", "token": "d", "exercises": ["pad7"]},
+    ]
+    svc, _ = node(adapters=FILE["adapters"] | {"sim": {"type": "log", "exercise": True}}, http={"callers": callers})
+    pretend = PAD | {"exercise": True, "routes": [{"match": {"action": "valve.*"}, "adapter": "sim"}]}
+    lake = {"roles": {"nora": ["operator"]}}
+    with TestClient(create_app(svc.file, svc)) as http:
+
+        def ask(how: str, path: str, token: str, **body: Any) -> httpx.Response:
+            return http.request(how, path, headers={"Authorization": f"Bearer {token}"}, json=body)
+
+        def lamp(token: str) -> httpx.Response:
+            return ask("POST", "/commands", token, target="ent_LAMP", action="light.turn_on", reason="r")
+
+        for path, body in (("lake", lake), ("lake", pretend), ("pad8", pretend), ("pad7", PAD)):
+            for dry in ("", "?dry_run=true"):
+                assert ask("PUT", f"/api/setups/{path}{dry}", "p", **body).status_code == 403, path
+        assert svc.setups.all() == []
+        assert ask("PUT", "/api/setups/pad7", "p", **pretend).status_code == 200
+        assert ask("PUT", "/api/setups/lake", "o", **lake).status_code == 200
+        assert ask("DELETE", "/api/setups/lake", "p").status_code == 403
+        for token in "nd":  # refused before anything is looked up, so the answer says nothing of the house
+            assert (r := lamp(token)).status_code == 403 and "lake" not in r.text
+        assert svc.commands() == []
+        assert ask("POST", "/holds", "n", target="ent_LAMP").status_code == 403
+        assert ask("POST", "/holds", "n", site="lake").status_code == 403
+        valve = ask("POST", "/commands", "n", target="ent_VALVE", action="valve.open", reason="r").json()
+        assert valve["state"] != "blocked", valve
+        # another exercise isn't theirs either
+        assert ask("PUT", "/api/setups/pad8", "o", **pretend | {"place": "site=pad8", "policies": []}).status_code == 200
+        assert ask("POST", "/holds", "n", site="pad8").status_code == 403
+        assert ask("DELETE", "/api/setups/pad8", "o").status_code == 200
+        assert ask("PUT", "/api/setups/pad7", "o", **PAD).status_code == 200  # it became real
+        assert ask("DELETE", "/api/setups/pad7", "p").status_code == 403
+        assert ask("PUT", "/api/setups/pad7", "p", **pretend).status_code == 403
+        assert ask("POST", "/holds", "n", site="pad7").status_code == 403
+
+
+PRACTICE = [
+    {"name": "service:practice", "token": "p", "may": ["setup"], "exercises": ["pad7"]},
+    {"name": "nora", "token": "n", "exercises": ["pad7"]},
+    {"name": "omar", "token": "m", "exercises": ["pad7"]},
+    {"name": "carl", "token": "c"},
+]
+PRETEND = PAD | {"exercise": True, "routes": [{"match": {"action": "valve.*"}, "adapter": "sim"}]}
+
+
+def shared() -> HelmService:
+    """A house where a yes is needed, and callers of an exercise beside it."""
+    asks = {"name": "ask", "match": {"action": "light.*"}, "approvals": 1}
+    adapters = FILE["adapters"] | {"sim": {"type": "log", "exercise": True}}
+    svc, _ = node(adapters=adapters, http={"callers": PRACTICE}, policies=[asks])
+    svc.set_up("pad7", Setup.model_validate(PRETEND), "adam")
+    return svc
+
+
+@pytest.mark.parametrize("ns", ["x/../home", "%68ome", "Home", "home/entities", "a b"])
+def test_a_namespace_is_a_name_and_no_path(ns: str) -> None:
+    svc = shared()
+    with pytest.raises(SetupError, match="no namespace in Lattice"):
+        svc.set_up("pad7", Setup.model_validate(PRETEND | {"namespace": ns}), "adam")
+
+
+async def test_what_an_exercises_namespace_answers_changes_nothing_real() -> None:
+    svc, fake = node(adapters=FILE["adapters"] | {"sim": {"type": "log", "exercise": True}})
+    svc.set_up("pad7", Setup.model_validate(PRETEND), "adam")
+    fake.down = "field"
+    assert (await svc.request("ent_LAMP", "light.turn_on", requested_by="adam")).state == "succeeded"
+    fake.down = ""
+    twice = await svc.request("ent_TWICE", "light.turn_on", requested_by="adam")  # the exercise claims it too
+    assert (twice.state, twice.site) == ("succeeded", "lake")
+    assert (await svc.request("ent_TWICE", "light.turn_on", requested_by="nora")).state == "blocked"
+
+
+async def test_a_hold_in_an_exercise_is_on_nothing_real() -> None:
+    svc = shared()
+    lamp = await svc.request("ent_LAMP", "light.turn_on", requested_by="adam")
+    loose = await svc.request("ent_LOOSE", "light.turn_on", requested_by="adam")  # at no site that Helm knows
+    checked = await svc.held(lamp)
+    for scope in ({"site": "pad7"}, {"target": "ent_VALVE"}, {"target": "ent_VALVE", "for_work": True}):
+        await svc.hold("nora", **scope)
+    assert svc._held_since(lamp, checked) == []
+    valve = await svc.request("ent_VALVE", "valve.open", requested_by="nora")
+    assert len((await svc.held(valve)).holds) == 3
+    for gone in (False, True):  # also once the exercise is over
+        if gone:
+            svc.take_down("pad7", "service:practice", only=["pad7"])
+        assert (await svc.held(lamp)).holds == (await svc.held(loose)).holds == []
+    assert (await svc.approve(lamp.id, "bea")).state == "succeeded"
+
+
+async def test_a_made_up_namesake_cancels_nothing_real() -> None:
+    svc = shared()
+    lamp = await svc.request("ent_LAMP", "light.turn_on", requested_by="nora", requested_by_id="u-7", key="k")  # signed in
+    with pytest.raises(CommandError, match="which is real"):
+        await svc.cancel(lamp.id, "nora")
+    with pytest.raises(CommandError, match="which is real"):
+        await svc.request("ent_LAMP", "light.turn_on", requested_by="nora", key="k")
+    assert (await svc.cancel(lamp.id, "nora", "u-7")).state == "cancelled"
+
+
+async def test_an_exercises_setup_names_nobody_real() -> None:
+    svc = shared()
+    api = TestClient(create_app(svc.file, svc))
+    for person in ("carl", "dana"):
+        r = api.put("/api/setups/pad7", headers={"Authorization": "Bearer p"}, json=PRETEND | {"roles": {person: ["operator"]}})
+        assert r.status_code == 403 and person in r.json()["detail"]
+    with pytest.raises(ValueError, match="this node's own site"):
+        node(http={"callers": [{"name": "nora", "token": "n", "exercises": ["lake"]}]})
+
+
+async def test_a_caller_for_an_exercise_sees_only_its_own() -> None:
+    svc = shared()
+    lamp = await svc.request("ent_LAMP", "light.turn_on", requested_by="adam")
+    valve = await svc.request("ent_VALVE", "valve.open", requested_by="nora")
+    real, made_up = await svc.hold("adam", target="ent_LAMP"), await svc.hold("omar", target="ent_VALVE")
+    api = TestClient(create_app(svc.file, svc), headers={"Authorization": "Bearer n"})
+    assert [c["id"] for c in api.get("/commands").json()] == [valve.id]
+    assert api.get("/commands", params={"project": "home"}).json() == api.get("/commands").json()
+    assert [h["id"] for h in api.get("/holds").json()] == [made_up.id]
+    assert api.get(f"/commands/{valve.id}").status_code == 200
+    for how, path in (("GET", ""), ("POST", "/approve"), ("POST", "/reject"), ("POST", "/cancel")):
+        assert api.request(how, f"/commands/{lamp.id}{path}", json={"note": "x"}).status_code == 404
+    assert api.post(f"/holds/{real.id}/lift", json={"reason": "x"}).status_code == 404
+    assert api.post("/commands/preview", json={"target": "ent_LAMP", "action": "light.turn_on"}).status_code == 403
+    assert api.get("/api/setups/pad7").status_code == 200 and api.get("/api/setups/lake").status_code == 404
+    seen = ("/api/me", "/api/setups/{site}", "/commands", "/commands/{command_id}", "/holds")
+    for r in api.app.routes:  # type: ignore[attr-defined]
+        for how in (getattr(r, "methods", None) or set()) & {"GET", "PUT", "DELETE"}:
+            path = r.path.replace("{site}", "pad7").replace("{command_id}", valve.id)
+            ours = r.path.startswith(("/api/", "/commands", "/holds", "/audit", "/actions"))
+            if ours and not (how == "GET" and r.path in seen):
+                assert api.request(how, path, params={"target": "ent_LAMP"}, json=PRETEND).status_code == 403, (how, r.path)
+    assert len(api.get("/commands", headers={"Authorization": "Bearer c"}).json()) == 2
+
+
+async def test_an_exercise_is_told_nothing_of_the_house() -> None:
+    svc = shared()
+    api = TestClient(create_app(svc.file, svc), headers={"Authorization": "Bearer n"})
+    await svc.hold("adam", site="lake", reason="We are away")
+    await svc.hold("adam", target="ent_LAMP", for_work=True, reason="The lamp is out")
+    valve = await svc.request("ent_VALVE", "valve.open", requested_by="nora")
+    svc.finder.transport = httpx.MockTransport(lambda _: httpx.Response(503))  # type: ignore[union-attr]
+    assert "away" not in (r := api.get("/commands")).text and [c["holds"] for c in r.json()] == [[]]
+    assert (await svc.held(valve)).holds == []
+    for hold in ({"site": "zzz"}, {"site": "lake"}, {"target": "ent_LAMP", "for_work": True}, {"command_id": "cmd_x"}):
+        assert (r := api.post("/holds", json=hold)).status_code == 403 and "have:" not in r.text and "real" not in r.text
+    route, look = {"match": {"action": "*"}, "adapter": "zzz"}, {"type": "site_reachable", "site": "lake"}
+    policy = PAD["policies"][0]
+    for body, code in (({"routes": [route]}, 409), ({"policies": [policy | {"name": "ask"}]}, 409),
+                       ({"policies": [policy | {"interlocks": [look]}]}, 403)):  # fmt: skip
+        r = api.put("/api/setups/pad7?dry_run=true", headers={"Authorization": "Bearer p"}, json=PRETEND | body)
+        assert r.status_code == code and "house" not in r.text and "config file" not in r.text, r.text
+
+
+async def test_a_slow_lattice_never_delays_a_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    svc = shared()
+    monkeypatch.setattr("helm.service.HOLD_WAIT", 0.05)
+
+    async def slow(target: str) -> str | None:
+        await asyncio.sleep(5)
+        return None
+
+    monkeypatch.setattr(svc, "_where", slow)
+    hold = await asyncio.wait_for(svc.hold("adam", target="ent_LAMP"), 1)
+    assert hold.only_at is None
+
+
+async def test_a_stored_setup_that_no_longer_fits_never_stops_a_stop() -> None:
+    svc = shared()
+    svc.db.execute("UPDATE helm_setups SET body = replace(body, '\"field\"', '\"Field\"')")
+    lamp = await svc.request("ent_LAMP", "light.turn_on", requested_by="adam")
+    assert (await svc.hold("adam", target="ent_LAMP")).only_at is None
+    assert len((await svc.held(lamp)).holds) == 1 and "pad7" in svc.health()["detail"]
+    svc.take_down("pad7", "adam")
+    assert svc.setups.rows() == []
+
+
+async def test_work_on_an_exercises_equipment_holds_its_parts_whoever_says_so() -> None:
+    svc = shared()
+    valve = await svc.request("ent_VALVE", "valve.open", requested_by="nora")
+    hold = await svc.hold("adam", target="ent_PAD", for_work=True)
+    older = hold.model_dump(mode="json") | {"only_at": None}
+    svc.db.execute("UPDATE helm_holds SET body = ?", (dumps(older),))
+    assert [h.id for h in (await svc.held(valve)).holds] == [hold.id]
+
+
+async def test_what_is_asked_for_in_an_exercise_reaches_only_one() -> None:
+    svc = shared()
+    api = TestClient(create_app(svc.file, svc), headers={"Authorization": "Bearer c"})
+    lamp = {"target": "ent_LAMP", "action": "light.turn_on", "reason": "r"}
+    assert api.post("/commands", json=lamp | {"exercise": True}).status_code == 403 and svc.commands() == []
+    assert api.post("/commands", json=lamp | {"target": "ent_VALVE", "action": "valve.open", "exercise": True}).status_code == 201
+    assert api.post("/commands", json=lamp).status_code == 201

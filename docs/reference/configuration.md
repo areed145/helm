@@ -17,6 +17,7 @@ http:
   callers:                               # services and agents, each with its own token
     - {name: "agent:seer", token: "${SEER_HELM_TOKEN}"}
     - {name: "service:conn", token: "${CONN_HELM_TOKEN}", may: []}   # reads only
+    - {name: "service:practice", token: "${PRACTICE_TOKEN}", may: [setup], exercises: [pad7]}   # only for that exercise
 
 roles: {adam: [owners], bea: [owners]}  # for people who don't come through sign_in; owners@hewie is owners at hewie only
 sign_in:                                 # optional: people sign in, see below

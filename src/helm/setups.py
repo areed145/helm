@@ -26,6 +26,7 @@ the addresses and secrets of equipment.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -36,6 +37,8 @@ from .db import Database, dumps, iso, loads, now
 from .policy import Match, Policies, Policy, roles_at
 from .reach import SiteFinder
 from .settings import Model
+
+NAMESPACE = re.compile(r"[a-z][a-z0-9_-]*")  # as Lattice names them; it is part of an address
 
 DDL = """
 CREATE TABLE IF NOT EXISTS helm_setups (
@@ -50,6 +53,10 @@ CREATE TABLE IF NOT EXISTS helm_setups (
 
 class SetupError(ValueError):
     """A setup that conflicts with what is here: a name that is taken, an adapter this node doesn't have."""
+
+
+class NotTheirs(Exception):
+    """A setup that whoever sends it may not touch: they are for exercises, and it is another site's or real."""
 
 
 class Setup(Model):
@@ -156,6 +163,8 @@ def merge(file: Config, setups: dict[str, Setup], adapters: list[str], apart: fr
     _one_way_up(file, setups)
     real = {s.namespace: site for site, s in setups.items() if not s.exercise}
     for site, s in setups.items():
+        if s.namespace and not NAMESPACE.fullmatch(s.namespace):
+            raise SetupError(f"{site}'s setup has namespace {s.namespace!r}, which no namespace in Lattice can be called")
         if s.exercise:
             _apart(file, site, s, real)
         for p in s.policies:

@@ -27,7 +27,8 @@ from .measures import MOST_DAYS
 from .models import Command, CommandState, Hold
 from .node import make_bus, mount_basics
 from .service import CommandError, HelmService
-from .setups import Setup, SetupError, Stored
+from .setups import NotTheirs, Setup, SetupError, Stored
+from .sight import Sight
 from .signin import Decider, Door, Installer, May, Reader, Requester
 
 log = logging.getLogger("helm")
@@ -44,6 +45,7 @@ class CommandIn(BaseModel):
     causation: str | None = None
     key: str | None = Field(None, min_length=1, max_length=200, description="Asking again with the same key gives the command "
                                                                             "already asked for with it, and makes no other")
+    exercise: bool = Field(False, description="Asked for in an exercise, so refused unless the target is part of one")
 
 
 class PreviewIn(BaseModel):
@@ -197,9 +199,14 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
         """The site's policies, routes and roles, in place of the ones it had, without a restart. They come after what
         is here already, so they can't loosen it. The same setup again changes nothing; ``dry_run`` only checks it."""
         try:
-            plan = svc.set_up(site, body, who.named(by, "by"), dry_run=dry_run)
+            plan = svc.set_up(site, body, who.named(by, "by"), dry_run=dry_run, only=who.exercises)
             return plan.model_dump(mode="json") | {"warnings": plan.warnings + await svc.unplaced(site, body)}
+        except NotTheirs as e:
+            raise HTTPException(403, str(e)) from e
         except SetupError as e:
+            if who.exercises is not None:  # why can name what is real
+                log.warning("%s's setup of %s was refused: %s", who.name, site, e)
+                raise HTTPException(409, "this setup doesn't fit what is here already. Helm's log says why") from e
             raise HTTPException(409, str(e)) from e
         except ValueError as e:
             raise HTTPException(422, str(e)) from e
@@ -207,7 +214,10 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
     @app.delete("/api/setups/{site}", summary="Take a site's setup away")
     async def take_down(who: Installer, site: str, by: str | None = None) -> dict[str, Any]:
         name = who.named(by, "by")
-        return found(lambda: svc.take_down(site, name)).model_dump(mode="json", exclude_unset=True)
+        try:
+            return found(lambda: svc.take_down(site, name, only=who.exercises)).model_dump(mode="json", exclude_unset=True)
+        except NotTheirs as e:
+            raise HTTPException(403, str(e)) from e
 
     @app.get("/api/catalog", summary="The actions each interface has")
     async def catalog(who: Reader, target: str | None = Query(None, min_length=1), by: str | None = None) -> list[dict[str, Any]]:
@@ -224,12 +234,15 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
     @app.post("/commands/preview")
     async def preview(who: Requester, body: PreviewIn) -> dict[str, Any]:
         by = who.name or body.requested_by or "api"
+        await Sight(svc, who.exercises).about(who.name, body.target)
         return await svc.preview(body.target, body.action, body.params, requested_by=who.named(by, "requested_by"),
                                  requested_by_id=who.id)
 
     @app.post("/commands", status_code=201)
     async def request(who: Requester, body: CommandIn) -> dict[str, Any]:
         by = who.named(body.requested_by, "requested_by")
+        only = sorted(svc.exercises()) if body.exercise and who.exercises is None else who.exercises
+        await Sight(svc, only).about(who.name if only is who.exercises else "this command", body.target)
         return await call(lambda: svc.request(body.target, body.action, body.params, requested_by=by, requested_by_id=who.id,
                                               reason=body.reason, case_id=body.case_id, correlation=body.correlation,
                                               causation=body.causation, key=body.key))
@@ -239,7 +252,10 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
                        owner: str | None = None, key: str | None = None,
                        project: Project = None, limit: int = Query(100, ge=1, le=1000)) -> list[dict[str, Any]]:
         which: dict[str, Any] = {"state": state, "target": target, "owner": owner, "key": key}
-        rows = ByProject(svc).commands(project, limit, **which) if project else svc.commands(limit=limit, **which)
+        if who.exercises is not None:
+            rows = Sight(svc, who.exercises).commands(limit, **which)
+        else:
+            rows = ByProject(svc).commands(project, limit, **which) if project else svc.commands(limit=limit, **which)
         return await svc.shown(rows)
 
     @app.get("/commands/{command_id}")
@@ -288,13 +304,15 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
     async def holds(who: Reader, active: bool = True, project: Project = None,
                     limit: int = Query(100, ge=1, le=1000)) -> list[dict[str, Any]]:
         """What is on hold now, newest first; with ``active=false``, holds that ended too."""
-        rows = svc.holds.active() if active else svc.holds.all(MOST if project else limit)
+        some = project or who.exercises is not None
+        rows = Sight(svc, who.exercises).holds(svc.holds.active() if active else svc.holds.all(MOST if some else limit))
         return await svc.shown_holds((await ByProject(svc).holds(project, rows) if project else rows)[:limit])
 
     @app.post("/holds", status_code=201)
     async def hold(who: Decider, body: HoldIn) -> dict[str, Any]:
         """Stop a waiting command, or every command to an entity or at a site. Any person may; it needs no reason."""
         by = who.named(body.by, "by")
+        await Sight(svc, who.exercises).about(who.name, body.target, body.site, body.command_id)
         return await call(lambda: svc.hold(by, command_id=body.command_id, target=body.target, site=body.site,
                                            for_work=body.for_work, reason=body.reason, by_id=who.id))
 
