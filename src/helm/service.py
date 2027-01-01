@@ -27,7 +27,7 @@ from .config import Config
 from .confirm import EVERY, LOOK, clock_s, judge, right, same_clock, seen, when
 from .confirm import same as same_value
 from .db import Database, dumps, iso, loads, now, parse_time
-from .holds import Held, HoldStore, cause, new_hold, on
+from .holds import EVERYWHERE, Held, HoldStore, cause, new_hold, on
 from .measures import MOST_DAYS, Measures, measure
 from .models import ActorKind, Approval, Command, CommandState, Confirmation, ConfirmState, Expected, Hold, Offer, Owner, Param
 from .policy import Limit, Policies, Policy, first, narrow, roles_at
@@ -1151,9 +1151,13 @@ class HelmService:
         every = self.holds.active()
         out = Held(seen={h.id for h in every})
         active = [h for h in every if h.only_at in (None, cmd.site)]  # one in an exercise is on nothing real
+        if everything := [h for h in active if h.site == EVERYWHERE]:  # wherever it is, so nobody needs to be asked
+            out.holds = everything
+            out.reasons = [cause(h) for h in everything]
+            return out
         unreal = cmd.site in self.exercises()
         if unreal:  # and what is real says nothing of an exercise, also when Lattice can't tell them apart
-            active = [h for h in active if h.only_at or h.site in (None, cmd.site)]
+            active = [h for h in active if h.only_at or h.site in (None, EVERYWHERE, cmd.site)]
         out.holds = [h for h in active if on(h, cmd)]
         out.reasons = [cause(h) for h in out.holds]
         if sites := [h for h in active if h.site]:
@@ -1361,6 +1365,19 @@ class HelmService:
             self._hold_event(hold, "placed", by, hold.reason, cmd)
         return hold
 
+    def hold_all(self, by: str, reason: str) -> Hold:
+        """A hold on everything, for before Helm is served: put back from a backup, it doesn't know what ran since
+        (relay#744). It covers sites that are set up or heard of later too, and is lifted like one on a site."""
+        self._person(by, "hold")
+        with self.db.transaction():
+            for h in self.holds.active():
+                if h.site == EVERYWHERE and h.by == by:
+                    return h
+            hold = new_hold(by, None, reason.strip(), None, None, EVERYWHERE, False)
+            self.holds.add(hold)
+            self._hold_event(hold, "placed", by, hold.reason, None)
+        return hold
+
     async def _known(self, target: str) -> None:
         """Refuse an entity Lattice doesn't have: a misspelled one would leave the equipment running. When Lattice doesn't
         answer the hold is placed, since stopping has to work then too."""
@@ -1385,7 +1402,8 @@ class HelmService:
         if not (reason := reason.strip()):
             raise CommandError("say why: lifting a hold needs its reason")
         seen = self.holds.get(hold_id)
-        site = seen.site or await (self._site(self.get(seen.command_id)) if seen.command_id else self._where(str(seen.target)))
+        site = None if seen.site == EVERYWHERE else seen.site or await (
+            self._site(self.get(seen.command_id)) if seen.command_id else self._where(str(seen.target)))
         self._keep_apart(by, by_id, site, seen.command_id or seen.target or "everything")
         names, sure = await self._names(seen.target) if seen.target else (set(), True)
         with self.db.transaction():
@@ -1410,9 +1428,14 @@ class HelmService:
                                if hold.site or not sure or any(fnmatchcase(n, p.match.target) for n in names)})
                 if hold.for_work and not need:  # its parts can have policies that the equipment itself has not
                     need = sorted({r for p in here for r in p.approvers})
-                have = roles_at(roles if roles is not None else self.roles_of(by), site)
+                held = roles if roles is not None else self.roles_of(by)
+                have = roles_at(held, site)
+                everything = hold.site == EVERYWHERE
+                if everything and _same(by, by_id, hold.by, hold.by_id):  # theirs, and they may approve somewhere
+                    have |= {r.partition("@")[0] for r in held}
                 if need and not have & set(need):
-                    raise CommandError(f"lifting this hold needs one of the roles {need}")
+                    where = " at every site, or to have placed it and have one somewhere" if everything else ""
+                    raise CommandError(f"lifting this hold needs one of the roles {need}{where}")
             hold.lifted_by, hold.lifted_by_id, hold.lifted_at, hold.lift_reason = by, by_id, now(), reason
             if not self.holds.lift(hold):
                 raise CommandError(f"{self.holds.get(hold_id).lifted_by} lifted this hold already")

@@ -28,6 +28,9 @@ CREATE INDEX IF NOT EXISTS helm_holds_lifted ON helm_holds (lifted, placed)
 """
 
 
+EVERYWHERE = "*"  # the site of a hold on everything, also at a site that this Helm hears of later
+
+
 @dataclass
 class Held:
     """What stops a command now, and which holds were looked at to say so."""
@@ -44,7 +47,8 @@ def on(hold: Hold, cmd: Command) -> bool:
 
 
 def cause(hold: Hold) -> str:
-    what = "this command" if hold.command_id else hold.target or f"everything at {hold.site}"
+    place = "everything" if hold.site == EVERYWHERE else f"everything at {hold.site}"
+    what = "this command" if hold.command_id else hold.target or place
     return f"{what} is on hold by {hold.by}" + (" for work on it" if hold.for_work else "") + (
         f": {hold.reason}" if hold.reason else "")
 

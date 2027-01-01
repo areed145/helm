@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from .holds import EVERYWHERE
 from .models import Command, CommandState, Hold
 from .policy import Policy
 from .setups import Stored
@@ -60,7 +61,7 @@ class ByProject:
             read *= 4
 
     async def holds(self, project: str, rows: list[Hold]) -> list[Hold]:
-        return [h for h in rows if await self._of_what(h.command_id, h.target, h.site) == project]
+        return [h for h in rows if h.site == EVERYWHERE or await self._of_what(h.command_id, h.target, h.site) == project]
 
     async def audit(self, project: str, limit: int, command: str | None = None) -> list[dict[str, Any]]:
         """The newest ``limit`` audit rows about a project's commands, holds and setups, the oldest of them first."""
