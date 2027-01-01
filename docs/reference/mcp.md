@@ -25,3 +25,13 @@ Without callers it takes no token at all, so it listens on this machine only, wi
 
 There is no approve tool, and none to call or lift a hold. The server's instructions tell agents to preview first and show the person what would
 happen.
+
+## From another machine
+
+Over HTTP it answers only this machine, unless `--host` says otherwise. It doesn't start on another address without `http.callers`, because it would let anyone in who reaches it:
+
+```bash
+helm mcp --transport http --host 0.0.0.0 --port 8103
+```
+
+Each agent sends its own token from `http.callers`. A site with a [gateway](https://areed145.github.io/relay/how-to/a-name-for-each-piece/) can give the server a name there.
