@@ -86,7 +86,7 @@ A **hold** stops commands without deciding them. Stopping is cheap and going on 
 | Call a hold | Any person | Optional |
 | Lift it | Someone who may approve what it stops | Needed |
 
-Agents and services can do neither. A hold is on one of three things:
+Agents and services can do neither. A hold is on one of these:
 
 - **One waiting command.** It stays `pending`, can't be approved, and can still be rejected or cancelled. Its approval
   window keeps running, so it expires on time. The hold ends when the command does. Whoever could approve the command can
@@ -94,6 +94,8 @@ Agents and services can do neither. A hold is on one of three things:
 - **An entity.** Commands that wait can't be approved, and new ones are `blocked`, also those that need no approval. It
   covers that one thing, not what is inside or below it, unless it is [for work](#holds-for-work-on-equipment). When Lattice
   merges the thing into another, the hold is on that one. While Lattice doesn't answer, a hold on any thing stops every command.
+- **Everything.** Only from the command line, with [`helm hold-all`](../reference/cli.md), for after Helm was put back from a backup.
+  Its `site` is `*`, and it is lifted like a hold on a site, by someone who may approve somewhere.
 - **A site.** The same, for everything at the site. Helm finds a target's site in
   [Lattice](../reference/configuration.md). When it can't tell, a hold on any site stops the command.
 

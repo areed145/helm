@@ -95,29 +95,19 @@ def _catalog(cfg: Config, a: argparse.Namespace) -> None:
 
 
 def _hold_all(cfg: Config, a: argparse.Namespace) -> None:
-    """Before serving: one person's hold on every site, and the commands that wait."""
+    """Before serving: one person's hold on everything, and the commands that wait."""
     from .app import build_service
     from .models import CommandState
     from .service import CommandError
 
-    async def go() -> dict[str, Any]:
-        svc = build_service(cfg)
-        with contextlib.suppress(Exception):  # sites that are only heard are Relay's to name
-            await asyncio.wait_for(svc.bus.start(), 5)
-        try:
-            holds = await svc.hold_all(a.by, a.reason)
-            waiting = svc.commands(state=CommandState.PENDING, limit=10_000)
-            return {"holds": [{"id": h.id, "site": h.site} for h in holds],
-                    "waiting": [{"id": c.id, "target": c.target, "action": c.action, "requested_by": c.requested_by,
-                                 "expires": c.expires} for c in waiting]}
-        finally:
-            with contextlib.suppress(Exception):
-                await svc.bus.close()
-
+    svc = build_service(cfg)
     try:
-        print(json.dumps(asyncio.run(go()), indent=2, default=str))
+        hold = svc.hold_all(a.by, a.reason)
     except CommandError as e:
         sys.exit(f"helm: {e}")
+    waiting = [{"id": c.id, "target": c.target, "action": c.action, "requested_by": c.requested_by, "expires": c.expires}
+               for c in svc.commands(state=CommandState.PENDING, limit=10_000)]
+    print(json.dumps({"hold": hold.id, "waiting": waiting}, indent=2, default=str))
 
 
 def _verify(cfg: Config, a: argparse.Namespace) -> None:
@@ -179,7 +169,7 @@ def main(argv: list[str] | None = None) -> None:
     pv.add_argument("params", nargs="?", help="JSON object")
     ct = sub.add_parser("catalog", help="the actions each interface has, or those for one target")
     ct.add_argument("target", nargs="?")
-    ha = sub.add_parser("hold-all", help="hold every command at every site, such as after Helm was put back from a backup")
+    ha = sub.add_parser("hold-all", help="hold every command, such as after Helm was put back from a backup")
     ha.add_argument("--by", required=True, help="the person whose hold it is")
     ha.add_argument("--reason", required=True)
     sub.add_parser("verify", help="check the audit log's hash chain")

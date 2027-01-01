@@ -275,12 +275,13 @@ async def test_everything_is_held_after_a_backup_was_put_back(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], svc: HelmService
 ) -> None:
     """Helm may not know what ran since (relay#744), so nothing runs before a person has looked, also without approval."""
-    held = await svc.hold_all("adam", "Put back from the backup of 02:30")
-    assert [h.site for h in held] == sorted(await svc._sites())
+    hold = svc.hold_all("adam", "Put back from the backup of 02:30")
+    assert svc.hold_all("adam", "again").id == hold.id
     c = await svc.request("ent_LAMP", "light.turn_on", requested_by="service:dispatch", key="task_1")
     assert c.state is CommandState.BLOCKED and "Put back from the backup" in c.reasons[0] and calls(svc) == []
-    for h in held:
-        await svc.lift(h.id, "adam", "The list was gone through", roles=OWNERS)
+    with pytest.raises(CommandError, match="needs one of the roles"):
+        await svc.lift(hold.id, "cal", "fine")
+    await svc.lift(hold.id, "adam", "The list was gone through")
     assert calls(svc) == []
     assert (await svc.request("ent_LAMP", "light.turn_on", requested_by="cat")).state is CommandState.SUCCEEDED
 
@@ -288,6 +289,14 @@ async def test_everything_is_held_after_a_backup_was_put_back(
     conf.write_text(json.dumps({"site": "lake", "store": f"sqlite:///{tmp_path}/h.db", "relay": {"enabled": False}}))
     await asyncio.to_thread(main, ["-c", str(conf), "hold-all", "--by", "adam", "--reason", "Put back"])
     said = json.loads(capsys.readouterr().out)
-    assert [h["site"] for h in said["holds"]] == ["lake"] and said["waiting"] == []
+    assert said["hold"].startswith("hold_") and said["waiting"] == []
     with pytest.raises(SystemExit, match="person"):
         await asyncio.to_thread(main, ["-c", str(conf), "hold-all", "--by", "agent:seer", "--reason", "Put back"])
+
+
+async def test_a_hold_on_everything_covers_a_site_that_is_heard_of_later() -> None:
+    later = service(site="lake")
+    later.hold_all("adam", "Put back from a backup")
+    for target in ("ent_PUMP", "ent_LOST"):
+        got = await later.request(target, "light.turn_on", requested_by="cat")
+        assert got.state is CommandState.BLOCKED and got.reasons == ["everything is on hold by adam: Put back from a backup"]
