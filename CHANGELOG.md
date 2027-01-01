@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `helm mcp --transport http` takes `--host` (areed145/relay#738), so that agents on other machines can reach it. It doesn't start on an address open to
+  others without `http.callers`.
 - A caller in `http.callers` can be for exercises only (#103): `exercises: [pad7]`. It may set up, ask for, approve and stop things at those
   sites and nowhere else, and sees only what is there. A hold in an exercise has the site in `only_at` and stops nothing outside it.
 - `POST /commands` takes `exercise: true` and answers `403` unless the target is part of an exercise (#103).
