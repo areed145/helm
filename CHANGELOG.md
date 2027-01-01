@@ -7,6 +7,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The console's project picker shows a project's label where there is one, and its name where there isn't (areed145/relay#798). The file is Relay's, the same in every piece.
 - `helm mcp --transport http` takes `--host` (areed145/relay#738), so that agents on other machines can reach it. It doesn't start on an address open to
   others without `http.callers`.
 - A caller in `http.callers` can be for exercises only (#103): `exercises: [pad7]`. It may set up, ask for, approve and stop things at those
