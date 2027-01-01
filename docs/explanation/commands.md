@@ -95,7 +95,8 @@ Agents and services can do neither. A hold is on one of these:
   covers that one thing, not what is inside or below it, unless it is [for work](#holds-for-work-on-equipment). When Lattice
   merges the thing into another, the hold is on that one. While Lattice doesn't answer, a hold on any thing stops every command.
 - **Everything.** Only from the command line, with [`helm hold-all`](../reference/cli.md), for after Helm was put back from a backup.
-  Its `site` is `*`, and it is lifted like a hold on a site, by someone who may approve somewhere.
+  Its `site` is `*`, and it is lifted by someone who may approve at every site, or by whoever placed it if they may approve
+  somewhere.
 - **A site.** The same, for everything at the site. Helm finds a target's site in
   [Lattice](../reference/configuration.md). When it can't tell, a hold on any site stops the command.
 

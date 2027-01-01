@@ -300,3 +300,12 @@ async def test_a_hold_on_everything_covers_a_site_that_is_heard_of_later() -> No
     for target in ("ent_PUMP", "ent_LOST"):
         got = await later.request(target, "light.turn_on", requested_by="cat")
         assert got.state is CommandState.BLOCKED and got.reasons == ["everything is on hold by adam: Put back from a backup"]
+
+
+async def test_a_hold_on_everything_is_lifted_by_who_placed_it_or_an_approver_everywhere(svc: HelmService) -> None:
+    hold = svc.hold_all("dee", "Put back from a backup")
+    with pytest.raises(CommandError, match="at every site"):
+        await svc.lift(hold.id, "eve", "fine", roles=["owners@lake"])
+    assert (await svc.lift(hold.id, "dee", "fine", roles=["owners@lake"])).lifted_by == "dee"
+    hold = svc.hold_all("dee", "Put back again")
+    assert (await svc.lift(hold.id, "eve", "fine", roles=OWNERS)).lifted_by == "eve"

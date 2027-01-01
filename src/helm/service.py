@@ -1428,9 +1428,14 @@ class HelmService:
                                if hold.site or not sure or any(fnmatchcase(n, p.match.target) for n in names)})
                 if hold.for_work and not need:  # its parts can have policies that the equipment itself has not
                     need = sorted({r for p in here for r in p.approvers})
-                have = roles_at(roles if roles is not None else self.roles_of(by), site)
+                held = roles if roles is not None else self.roles_of(by)
+                have = roles_at(held, site)
+                everything = hold.site == EVERYWHERE
+                if everything and _same(by, by_id, hold.by, hold.by_id):  # theirs, and they may approve somewhere
+                    have |= {r.partition("@")[0] for r in held}
                 if need and not have & set(need):
-                    raise CommandError(f"lifting this hold needs one of the roles {need}")
+                    where = " at every site, or to have placed it and have one somewhere" if everything else ""
+                    raise CommandError(f"lifting this hold needs one of the roles {need}{where}")
             hold.lifted_by, hold.lifted_by_id, hold.lifted_at, hold.lift_reason = by, by_id, now(), reason
             if not self.holds.lift(hold):
                 raise CommandError(f"{self.holds.get(hold_id).lifted_by} lifted this hold already")
