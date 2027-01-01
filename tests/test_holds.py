@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -11,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from helm.app import create_app
 from helm.bus import MemoryBus
+from helm.cli import main
 from helm.config import LatticeConfig
 from helm.db import Database, now
 from helm.holds import Held
@@ -266,3 +269,25 @@ async def test_lifting_a_hold_after_a_merge_takes_the_role_for_either_id(held: s
     with pytest.raises(CommandError, match="needs one of the roles"):
         await svc.lift(hold.id, "cal", "looks fine")
     assert (await svc.lift(hold.id, "adam", "looks fine")).lifted_by == "adam"
+
+
+async def test_everything_is_held_after_a_backup_was_put_back(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], svc: HelmService
+) -> None:
+    """Helm may not know what ran since (relay#744), so nothing runs before a person has looked, also without approval."""
+    held = await svc.hold_all("adam", "Put back from the backup of 02:30")
+    assert [h.site for h in held] == sorted(await svc._sites())
+    c = await svc.request("ent_LAMP", "light.turn_on", requested_by="service:dispatch", key="task_1")
+    assert c.state is CommandState.BLOCKED and "Put back from the backup" in c.reasons[0] and calls(svc) == []
+    for h in held:
+        await svc.lift(h.id, "adam", "The list was gone through", roles=OWNERS)
+    assert calls(svc) == []
+    assert (await svc.request("ent_LAMP", "light.turn_on", requested_by="cat")).state is CommandState.SUCCEEDED
+
+    conf = tmp_path / "h.yaml"
+    conf.write_text(json.dumps({"site": "lake", "store": f"sqlite:///{tmp_path}/h.db", "relay": {"enabled": False}}))
+    await asyncio.to_thread(main, ["-c", str(conf), "hold-all", "--by", "adam", "--reason", "Put back"])
+    said = json.loads(capsys.readouterr().out)
+    assert [h["site"] for h in said["holds"]] == ["lake"] and said["waiting"] == []
+    with pytest.raises(SystemExit, match="person"):
+        await asyncio.to_thread(main, ["-c", str(conf), "hold-all", "--by", "agent:seer", "--reason", "Put back"])

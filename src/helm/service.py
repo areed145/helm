@@ -1361,6 +1361,10 @@ class HelmService:
             self._hold_event(hold, "placed", by, hold.reason, cmd)
         return hold
 
+    async def hold_all(self, by: str, reason: str) -> list[Hold]:
+        """A hold on every site this Helm knows, before it is served: it may not know what ran since (relay#744)."""
+        return [await self.hold(by, site=site, reason=reason) for site in sorted(await self._sites())]
+
     async def _known(self, target: str) -> None:
         """Refuse an entity Lattice doesn't have: a misspelled one would leave the equipment running. When Lattice doesn't
         answer the hold is placed, since stopping has to work then too."""

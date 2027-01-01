@@ -94,6 +94,32 @@ def _catalog(cfg: Config, a: argparse.Namespace) -> None:
         sys.exit(f"helm: {e}")
 
 
+def _hold_all(cfg: Config, a: argparse.Namespace) -> None:
+    """Before serving: one person's hold on every site, and the commands that wait."""
+    from .app import build_service
+    from .models import CommandState
+    from .service import CommandError
+
+    async def go() -> dict[str, Any]:
+        svc = build_service(cfg)
+        with contextlib.suppress(Exception):  # sites that are only heard are Relay's to name
+            await asyncio.wait_for(svc.bus.start(), 5)
+        try:
+            holds = await svc.hold_all(a.by, a.reason)
+            waiting = svc.commands(state=CommandState.PENDING, limit=10_000)
+            return {"holds": [{"id": h.id, "site": h.site} for h in holds],
+                    "waiting": [{"id": c.id, "target": c.target, "action": c.action, "requested_by": c.requested_by,
+                                 "expires": c.expires} for c in waiting]}
+        finally:
+            with contextlib.suppress(Exception):
+                await svc.bus.close()
+
+    try:
+        print(json.dumps(asyncio.run(go()), indent=2, default=str))
+    except CommandError as e:
+        sys.exit(f"helm: {e}")
+
+
 def _verify(cfg: Config, a: argparse.Namespace) -> None:
     from .app import build_service
 
@@ -153,6 +179,9 @@ def main(argv: list[str] | None = None) -> None:
     pv.add_argument("params", nargs="?", help="JSON object")
     ct = sub.add_parser("catalog", help="the actions each interface has, or those for one target")
     ct.add_argument("target", nargs="?")
+    ha = sub.add_parser("hold-all", help="hold every command at every site, such as after Helm was put back from a backup")
+    ha.add_argument("--by", required=True, help="the person whose hold it is")
+    ha.add_argument("--reason", required=True)
     sub.add_parser("verify", help="check the audit log's hash chain")
     sub.add_parser("demo", help="three commands through policies, approval and limits, in memory")
     a = p.parse_args(argv)
@@ -160,5 +189,5 @@ def main(argv: list[str] | None = None) -> None:
         cfg = load_config(a.config)
     except Exception as e:
         sys.exit(f"helm: {e}")
-    {None: _console, "serve": _serve, "mcp": _mcp, "preview": _preview, "catalog": _catalog, "verify": _verify,
-     "demo": _demo}[a.cmd](cfg, a)
+    {None: _console, "serve": _serve, "mcp": _mcp, "preview": _preview, "catalog": _catalog, "hold-all": _hold_all,
+     "verify": _verify, "demo": _demo}[a.cmd](cfg, a)
