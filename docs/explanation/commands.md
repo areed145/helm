@@ -89,8 +89,9 @@ equipment and nobody may know why it stopped. Where a policy has a [`restart`](p
 | Who says so | Nobody | Whoever asks, if a person, and everyone who approves, each for themselves (`checked`) |
 | The reason | Optional | Needed: why it stopped and what was done about it |
 
-**It is ordinary only when Helm knows it is:** the last thing Helm did to it was to stop it, nobody had a hold on it or worked in it since,
-and no case asks for it. A command's `restart` says why it isn't one. Both people's checks are in the audit log. Helm can't look whether
+**It is ordinary only when Helm knows it is:** the last thing Helm did to it, within the last hour, was to stop it, Helm
+[saw it stop](#did-it-take-effect), nobody had a hold on it or worked in it since, and no case asks for it. A stop of what stood still already,
+as after a trip, doesn't count, and neither does one that Helm can't confirm. A command's `restart` says why it isn't one. Both people's checks are in the audit log. Helm can't look whether
 somebody is at the equipment, so it asks people who can.
 
 While anybody has a hold for work on the equipment, on something in it or on something it feeds, it isn't started at all.
@@ -138,14 +139,6 @@ a hold on it with `for_work`:
 | Lifted by | Someone who may approve | Whoever placed it, with or without a role |
 | Someone else | The same as anyone who may approve | Someone who may approve, with `override`. `control.hold.overridden` names whose it was. When no policy for the equipment names a role, it takes one from any policy at its site |
 
-Where a policy at the site has a [`restart`](policies.md#starting-it-again), the hold does more:
-
-- **It stops the start of what the equipment is part of,** and of what feeds it along the relations in `fed_by`. Opening or stopping
-  those is still possible, since that is how they are made safe.
-- **Lifting somebody else's takes two others.** The first `override` is kept on the hold as `override_asked`, and the hold stays on.
-  Another person's, within 24 hours, lifts it. `control.hold.override_asked` and `control.hold.overridden` both name whose hold it was, so
-  that they can be told at once.
-
 - **What is part of it** is read from [Lattice](../reference/configuration.md) each time, up the hierarchy in
   `lattice.hierarchy`. **Check that this hierarchy has your equipment's parts in it**, because a part that isn't under the
   equipment there isn't held. What it is itself part of still runs, unless its policy has a `restart`. What stands beside it does too.
@@ -154,6 +147,14 @@ Where a policy at the site has a [`restart`](policies.md#starting-it-again), the
   misspelled id is noticed.
 - **An override is for when that person can't lift it.** First make sure that nobody is at the equipment, and that they
   know before they come back. Helm publishes the event and pages nobody itself.
+
+Where a policy at the site has a [`restart`](policies.md#starting-it-again), the hold does more:
+
+- **It stops the start of what the equipment is part of,** and of what feeds it along the relations in `fed_by`. Opening or stopping
+  those is still possible, since that is how they are made safe.
+- **Lifting somebody else's takes two others.** The first `override` is kept on the hold as `override_asked`, and the hold stays on.
+  Another person's, within 24 hours, lifts it. `control.hold.override_asked` and `control.hold.overridden` both name whose hold it was, so
+  that they can be told at once.
 
 !!! danger "It is not a lock"
     A hold stops commands sent through Helm. A switch on the wall, a local panel or another system still starts the equipment.

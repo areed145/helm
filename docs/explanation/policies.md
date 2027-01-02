@@ -159,16 +159,20 @@ after anything but an ordinary stop:
     checks:                              # what everyone has to have checked; these two are the default
       clear: Everybody is clear of it
       cause: Why it stopped is known and dealt with
-    ordinary_after: [compressor.stop]    # right after one of these, it is an ordinary start
+    ordinary_after: [compressor.stop]    # soon after one of these, it is an ordinary start
     fed_by: [powered_by]                 # relations in Lattice from a thing to what feeds it
 ```
 
 Nothing of it holds for a policy without `restart`. `restart: {}` takes the default checks, and takes every start for one that starts it again.
 
 - **Match only what starts.** A stop under the same policy would take two people as well, so give it a policy of its own.
-- **`ordinary_after`** lists actions with wildcards, as in `match`.
-- **`fed_by`** reads from the thing to its feeder: a well is `powered_by` its pad. Helm follows each relation on to what feeds the feeder.
-  It covers only what Lattice says, and a thing with a hand valve that closes it off is better left out.
+- **`ordinary_after`** lists actions with wildcards, as in `match`. Helm has to [see such a stop work](#confirming), so with `confirm: false`
+  on the stop every start takes two people. It counts for `ordinary_within` (`1h`). In that time Helm doesn't notice when somebody starts it
+  by hand and it trips, so leave `ordinary_after` out where that can happen.
+- **`fed_by`** reads from the thing to its feeder: a well is `powered_by` its pad. It counts for what is in the
+  thing and what the thing is part of too, Helm follows it on to what feeds the feeder, and starting what a feeder is part of counts as
+  starting the feeder. Starting only a part of a feeder doesn't, so name what is started. A relation that the ontology doesn't have stops
+  every such start while somebody works. It covers only what Lattice says, and a thing with a hand valve that closes it off is better left out.
 - `approvals` above 1 still holds, and `expires` and the limits hold as ever.
 
 ## Rate limits

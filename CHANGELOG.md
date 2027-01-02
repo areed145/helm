@@ -7,8 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- Starting equipment again takes a second person (areed145/relay#866), where a policy has a `restart`. Unless Helm itself stopped it on purpose and nobody
-  worked on it since, whoever asks and whoever approves each say that everybody is clear and that the cause is known (`checked`), and nobody approves their
+- Starting equipment again takes a second person (areed145/relay#866), where a policy has a `restart`. Unless Helm itself stopped it within the hour, saw it stop, and
+  nobody worked on it since, whoever asks and whoever approves each say that everybody is clear and that the cause is known (`checked`), and nobody approves their
   own. After an agent's or a service's request, two people approve. There a hold for work also stops what the equipment is part of and what feeds it, and
   lifting somebody else's takes two people: the first gets `202`. `control.hold.override_asked` is new. Without a `restart` nothing changes. Register the
   kinds at the Relay hub again.

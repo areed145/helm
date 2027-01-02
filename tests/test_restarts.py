@@ -14,8 +14,8 @@ from rich.console import Console
 from helm.app import create_app
 from helm.bus import MemoryBus
 from helm.console import command_view
-from helm.db import Database
-from helm.models import Command, CommandState
+from helm.db import Database, iso, now
+from helm.models import Command, CommandState, Confirmation, ConfirmState, Expected
 from helm.policy import Policy, Restart
 from helm.reach import LatticeConfig, LatticeSites
 from helm.second_person import weaker
@@ -26,17 +26,27 @@ from .conftest import calls, config
 CHECKS = ["clear", "cause"]
 WHY = "It tripped on a stuck drain, which is free now"
 ABOVE = {"ent_SEAL": ["ent_UNIT", "ent_PLANT"], "ent_UNIT": ["ent_PLANT"], "ent_FAN": ["ent_PLANT"], "ent_PAD": ["ent_PLANT"],
-         "ent_WELL": ["ent_PLANT"], "ent_PUMP": ["ent_WELL", "ent_PLANT"], "ent_GRID": [], "ent_PLANT": []}
-FEEDS = {"ent_WELL": ["ent_PAD"], "ent_PAD": ["ent_GRID"]}  # the well has its power from the pad, and the pad from the grid
+         "ent_WELL": ["ent_PLANT"], "ent_PUMP": ["ent_WELL", "ent_PLANT"], "ent_COIL": ["ent_GRID"], "ent_GRID": [],
+         "ent_PLANT": [], "ent_LIFT": ["ent_PLANT"], "ent_MOTOR": ["ent_LIFT", "ent_PLANT"]}
+# the well and the lift's motor have their power from the pad, and the pad from a transformer that is part of the grid
+FEEDS = [("ent_WELL", "ent_PAD"), ("ent_MOTOR", "ent_PAD"), ("ent_PAD", "ent_COIL")]
+IS_NOW = {"ent_OLD": "ent_UNIT"}  # merged
 
 
 def lattice(req: httpx.Request) -> httpx.Response:
-    what, _, kind = req.url.path.removeprefix("/api/ns/field/entities/").partition("/")
+    asked = req.url.path.removeprefix("/api/ns/field/")
+    if asked == "ontology":
+        return httpx.Response(200, json={"relations": {"powered_by": {}, "driven_by": {}}})
+    if asked == "relations":
+        rows = [{"from_entity": a, "to_entity": b} for a, b in FEEDS] if req.url.params["type"] == "powered_by" else []
+        return httpx.Response(200, json={"total": len(rows), "relations": rows})
+    what, _, kind = asked.removeprefix("entities/").partition("/")
+    what = IS_NOW.get(what, what)
     if what not in ABOVE:
         return httpx.Response(404, json={"error": "unknown entity"})
-    if kind == "neighbors":
-        assert (req.url.params["type"], req.url.params["direction"]) == ("powered_by,driven_by", "out")
-        return httpx.Response(200, json={"root": what, "entities": [{"id": i} for i in [what, *FEEDS.get(what, [])]]})
+    if kind == "tree":
+        inside = [{"id": i, "children": [], "more": 0} for i, up in ABOVE.items() if what in up]
+        return httpx.Response(200, json={"roots": [{"id": what, "children": inside, "more": 0}]})
     return httpx.Response(200, json={"id": what, "paths": [[{"id": i} for i in [*reversed(ABOVE[what]), what]]]})
 
 
@@ -53,8 +63,14 @@ async def start(svc: HelmService, target: str = "ent_UNIT", by: str = "cal", **k
     return await svc.request(target, "unit.start", requested_by=by, **{"reason": WHY, "checked": CHECKS} | kw)
 
 
-async def stop(svc: HelmService, target: str = "ent_UNIT") -> None:
-    assert (await svc.request(target, "unit.stop", requested_by="cal")).state is CommandState.SUCCEEDED
+async def stop(svc: HelmService, target: str = "ent_UNIT", seen: ConfirmState | None = ConfirmState.CONFIRMED,
+               already: bool = False) -> None:
+    """Stop it, and have Helm see that it stopped."""
+    c = await svc.request(target, "unit.stop", requested_by="cal")
+    assert c.state is CommandState.SUCCEEDED
+    c.confirmation = Confirmation(state=seen, expected=Expected(value="off"), until=c.updated, since=c.updated,
+                                  already=already) if seen else None
+    svc._save(c)
 
 
 async def test_a_restart_takes_a_second_person_and_what_both_checked() -> None:
@@ -110,13 +126,13 @@ async def test_a_start_right_after_a_stop_is_an_ordinary_one() -> None:
 async def test_a_stop_that_failed_or_a_hold_since_makes_it_a_restart() -> None:
     svc = service()
     for what in ({"target": "ent_UNIT"}, {"site": "lake"}, {"target": "ent_SEAL", "for_work": True},
-                 {"target": "ent_PLANT", "for_work": True}):
+                 {"target": "ent_PLANT", "for_work": True}, {"target": "ent_OLD"}):
         svc.db.execute("DELETE FROM helm_holds")
         await stop(svc)
         hold = await svc.hold("adam", reason="wait", **what)  # type: ignore[arg-type]
         await svc.lift(hold.id, "adam", "done")
         c = await start(svc)
-        assert (c.restart is not None) is ("site" not in what or c.site == "lake"), what
+        assert c.restart is not None, what
     svc.db.execute("DELETE FROM helm_holds")
     await stop(svc)
     other = await svc.hold("adam", target="ent_FAN", for_work=True)
@@ -125,6 +141,28 @@ async def test_a_stop_that_failed_or_a_hold_since_makes_it_a_restart() -> None:
     await stop(svc)
     svc.db.execute("UPDATE helm_commands SET body = replace(body, '\"succeeded\"', '\"failed\"') WHERE body LIKE '%unit.stop%'")
     assert (await start(svc)).restart is not None
+
+
+@pytest.mark.parametrize(("seen", "already"), [
+    (None, False), (ConfirmState.WAITING, False), (ConfirmState.UNCONFIRMED, False), (ConfirmState.CONFIRMED, True)])
+async def test_a_stop_that_stopped_nothing_makes_no_ordinary_start(seen: ConfirmState | None, already: bool) -> None:
+    svc = service()  # it tripped, and someone presses Stop and then Start
+    for by in ("adam", "agent:seer"):
+        await stop(svc, seen=seen, already=already)
+        c = await start(svc, by=by)
+        assert c.state is CommandState.PENDING and c.restart is not None and "didn't see" in c.restart.because
+
+
+async def test_a_stop_counts_for_a_while_only_and_by_any_id() -> None:
+    svc = service()
+    await stop(svc)
+    svc.db.execute("UPDATE helm_audit SET at = ? WHERE event = 'started'", (iso(now() - timedelta(minutes=61)),))
+    assert (await start(svc, "ent_FAN", by="adam")).restart is not None
+    assert (await start(svc)).restart is not None
+    svc = service()
+    await stop(svc, "ent_OLD")
+    assert (await start(svc)).restart is None  # and now it runs
+    assert (await start(svc, "ent_OLD")).restart is not None
 
 
 async def test_own_approval_does_not_count_for_a_restart() -> None:
@@ -158,25 +196,27 @@ async def test_what_feeds_the_equipment_is_not_started_either() -> None:
     svc = service()
     waits = await start(svc, "ent_GRID", by="adam")
     await svc.hold("cal", target="ent_PUMP", for_work=True, reason="new impeller")  # it is in the well
-    for feeds in ("ent_PAD", "ent_GRID"):
+    for feeds in ("ent_PAD", "ent_COIL", "ent_GRID"):
         c = await start(svc, feeds, by="adam")
         assert c.reasons == [f"ent_PUMP is on hold by cal for work on it: new impeller ({feeds} feeds it)"]
         await stop(svc, feeds)  # that is how it is made safe
     assert (await start(svc, "ent_UNIT", by="adam")).state is CommandState.PENDING  # it feeds nothing there
+    await svc.hold("cal", target="ent_LIFT", for_work=True)  # and in this one it is a part of it that has its power from there
+    assert len((await start(svc, "ent_PAD", by="adam")).reasons) == 2
     with pytest.raises(CommandError, match="ent_GRID feeds it"):  # also for one that waited already
         await svc.approve(waits.id, "bea", checked=CHECKS)
     [row] = await svc.shown([svc.get(waits.id)])
-    assert [h["by"] for h in row["holds"]] == ["cal"]
+    assert [h["by"] for h in row["holds"]] == ["cal", "cal"]
 
 
 async def test_not_knowing_what_feeds_it_counts_as_held() -> None:
     def silent(req: httpx.Request) -> httpx.Response:
-        return httpx.Response(503) if req.url.path.endswith("neighbors") else lattice(req)
+        return httpx.Response(503) if req.url.path.endswith("relations") else lattice(req)
 
-    svc = service(silent)
-    await svc.hold("cal", target="ent_WELL", for_work=True)
-    c = await start(svc, "ent_FAN")
-    assert c.state is CommandState.BLOCKED and "can't tell whether ent_FAN feeds it" in c.reasons[0]
+    for svc in (service(silent), service(fed_by=["powerd_by"])):  # no answer, and no such relation
+        await svc.hold("cal", target="ent_WELL", for_work=True)
+        c = await start(svc, "ent_FAN")
+        assert c.state is CommandState.BLOCKED and "can't tell whether ent_FAN feeds it" in c.reasons[0]
     await stop(svc, "ent_FAN")  # and a policy that says nothing of a restart is as it was
 
 

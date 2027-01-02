@@ -670,26 +670,44 @@ class HelmService:
         return Restarting(because=because, checks=[Check(id=k, says=v) for k, v in policy.restart.checks.items()], people=people)
 
     async def _not_ordinary(self, how: Restart, cmd: Command) -> str | None:
-        """Why this isn't an ordinary start. None only when it is known to be one: the last that Helm did to the target was to
-        stop it, and nobody had a hold on it or opened a case since."""
+        """Why this isn't an ordinary start. None only when it is known to be one: the last that Helm did to the target, not long
+        ago, was to stop it, that was seen to work, and nobody had a hold on it or opened a case since."""
         if cmd.case_id:
             return "a case asks for it"
-        r = self.db.one("SELECT c.body, a.at FROM helm_audit a JOIN helm_commands c ON c.id = a.command_id "
-                        "WHERE c.target = ? AND a.event = 'started' AND c.id <> ? ORDER BY a.seq DESC LIMIT 1",
-                        (cmd.target, cmd.id))
-        last = Command.model_validate(loads(r["body"])) if r else None
-        if r is None or last is None or last.state is not CommandState.SUCCEEDED or not how.ordinary(last):
-            return "Helm isn't what stopped it"
+        because = "Helm isn't what stopped it"
+        if not how.ordinary_after:
+            return because
+        rows = self.db.query("SELECT c.body, a.at FROM helm_audit a JOIN helm_commands c ON c.id = a.command_id "
+                             "WHERE a.event = 'started' AND a.at >= ? AND c.id <> ? ORDER BY a.seq DESC",
+                             (iso(now() - parse_duration(how.ordinary_within)), cmd.id))
+        ran = [(Command.model_validate(loads(r["body"])), str(r["at"])) for r in rows]
+        same = await self._one_thing(cmd.target, [c.target for c, _ in ran])
+        if None in same:
+            return f"Helm can't tell what was done to {cmd.target} by another id"
+        last, at = next(((c, at) for (c, at), s in zip(ran, same, strict=True) if s), (None, ""))
+        if last is None or last.state is not CommandState.SUCCEEDED or not how.ordinary(last):
+            return because
+        seen = last.confirmation  # a stop of what stood still already stopped nothing, as after a trip
+        if seen is None or seen.state is not ConfirmState.CONFIRMED or seen.already:
+            return "Helm didn't see that its stop is what stopped it"
         unreal = cmd.site in self.exercises()
-        since = [h for h in self.holds.since(r["at"]) if h.only_at in (None, cmd.site)
+        since = [h for h in self.holds.since(at) if h.only_at in (None, cmd.site)
                  and not (unreal and h.only_at is None and h.site not in (EVERYWHERE, cmd.site))]
-        if any(on(h, cmd) or h.site and h.site in (EVERYWHERE, cmd.site) for h in since):
+        if any(h.site and (cmd.site is None or h.site in (EVERYWHERE, cmd.site)) for h in since):
+            return "it was on hold since it was stopped"
+        if any(s is not False for s in await self._one_thing(cmd.target, [str(h.target) for h in since if h.target])):
             return "it was on hold since it was stopped"
         work = [str(h.target) for h in since if h.for_work]
         if work and (any(p is not False for p in await self._parts(cmd.target, work))
                      or any(s != "" for s in await self._started_by(cmd.target, work, how.fed_by))):
             return "somebody worked there since it was stopped"
         return None
+
+    async def _one_thing(self, target: str, others: list[str]) -> list[bool | None]:
+        """Whether each id is the target's, also since a merge. None when that can't be told."""
+        ids = [i for i in dict.fromkeys(others) if i != target]
+        said = dict(zip(ids, await self._merged(target, ids), strict=True)) if ids else {}
+        return [o == target or said[o] for o in others]
 
     async def _started_by(self, target: str, worked_on: list[str], fed_by: list[str]) -> list[str | None]:
         """How starting a target would start what each of these is: it is part of the target, or is fed by it. Empty when it
@@ -703,7 +721,7 @@ class HelmService:
                 is_now, above = await finder.current(target), await finder.above(of)
                 if is_now in above:
                     return f"{of} is part of {target}"
-                return f"{target} feeds it" if fed_by and is_now in await finder.feeding(above, fed_by) else ""
+                return f"{target} feeds it" if fed_by and is_now in await finder.feeding(of, fed_by) else ""
             except Exception as e:
                 log.warning("can't tell what feeds %s (%s), so a hold for work on it stops %s too", of, type(e).__name__, target)
                 return None

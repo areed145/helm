@@ -161,8 +161,10 @@ class Restart(BaseModel):
     checks: dict[str, str] = Field(
         default_factory=lambda: {"clear": "Everybody is clear of it", "cause": "Why it stopped is known and dealt with"},
         description="What whoever asks and whoever approves each have to have checked, by id, in words")
-    ordinary_after: list[str] = Field(default_factory=list, description="Actions that stop it on purpose. Right after one, with "
-                                                                        "no hold and no case since, it is an ordinary start")
+    ordinary_after: list[str] = Field(default_factory=list, description="Actions that stop it on purpose. Soon after one that "
+                                                                        "was seen to work, with no hold and no case since, it is "
+                                                                        "an ordinary start")
+    ordinary_within: str = Field("1h", description="How long after such a stop that holds")
     fed_by: list[str] = Field(default_factory=list, description="Relations in Lattice from a thing to what feeds it. While "
                                                                 "someone works on the thing, what feeds it isn't started either")
 
@@ -170,6 +172,7 @@ class Restart(BaseModel):
     def _said(self) -> Restart:
         if not self.checks or any(not k.strip() or not v.strip() for k, v in self.checks.items()):
             raise ValueError("restart.checks needs at least one check, each with an id and words")
+        parse_duration(self.ordinary_within)
         if bad := [r for r in self.fed_by if not r.strip() or "," in r]:
             raise ValueError(f"restart.fed_by lists relations by name: {bad}")
         return self
