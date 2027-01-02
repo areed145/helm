@@ -55,6 +55,7 @@ class PreviewIn(BaseModel):
     action: str
     params: dict[str, Any] = Field(default_factory=dict)
     requested_by: str | None = None
+    case_id: str | None = None
 
 
 class DecisionIn(BaseModel):
@@ -293,7 +294,7 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
         by = who.name or body.requested_by or "api"
         await Sight(svc, who.exercises).about(who.name, body.target)
         return await svc.preview(body.target, body.action, body.params, requested_by=who.named(by, "requested_by"),
-                                 requested_by_id=who.id)
+                                 requested_by_id=who.id, case_id=body.case_id)
 
     @app.post("/commands", status_code=201)
     async def request(who: Requester, body: CommandIn) -> dict[str, Any]:
@@ -359,10 +360,11 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
                                                by_id=who.id))
 
     @app.get("/actions")
-    async def actions(who: Reader, target: str = Query(min_length=1), by: str | None = None) -> list[dict[str, Any]]:
+    async def actions(who: Reader, target: str = Query(min_length=1), by: str | None = None,
+                      case_id: str | None = None) -> list[dict[str, Any]]:
         """What can be asked of one target now, each with what policy says about it for whoever asks. Changes nothing."""
         name = who.named(by, "by") if who.name or by else ""
-        return await svc.actions(target, name if May.DECIDE in who.may else "", who.roles)
+        return await svc.actions(target, name if May.DECIDE in who.may else "", who.roles, case_id)
 
     @app.get("/holds")
     async def holds(who: Reader, active: bool = True, project: Project = None,

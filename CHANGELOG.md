@@ -10,7 +10,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Starting equipment again takes a second person (areed145/relay#866), where a policy has a `restart`. Unless Helm itself stopped it within the hour, saw it stop, and
   nobody worked on it since, whoever asks and whoever approves each say that everybody is clear and that the cause is known (`checked`), and nobody approves their
   own. After an agent's or a service's request, two people approve. There a hold for work also stops what the equipment is part of and what feeds it, and
-  lifting somebody else's takes two people: the first gets `202`. `control.hold.override_asked` is new. Without a `restart` nothing changes. Register the
+  lifting somebody else's takes two people: the first gets `202`. `/actions` and a
+  preview take the `case_id` it would be asked for from. `control.hold.override_asked` is new. Without a `restart` nothing changes. Register the
   kinds at the Relay hub again.
 - What takes two people to loosen (areed145/relay#748): `second_person` in the config file or a site's setup lists policies. A setup that loosens one, puts
   another before it, or takes it off the list answers `202` and waits until somebody else agrees. `GET /waiting-changes` with `agree` and `turn-down`, and

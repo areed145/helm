@@ -627,9 +627,10 @@ class HelmService:
         return cmd
 
     async def preview(self, target: str, action: str, params: dict[str, Any] | None = None, *,
-                      requested_by: str = "api", requested_by_id: str | None = None) -> dict[str, Any]:
+                      requested_by: str = "api", requested_by_id: str | None = None,
+                      case_id: str | None = None) -> dict[str, Any]:
         """A dry run: what policy applies, what would stop it, and what the adapter would send. Nothing changes."""
-        cmd = self._new(target, action, params, requested_by, "", None, None, requested_by_id, await self._where(target))
+        cmd = self._new(target, action, params, requested_by, "", case_id, None, requested_by_id, await self._where(target))
         out = await (self._foresee_catalog(cmd) if self.catalog.covers(action) else self._foresee(cmd))
         self.audit.append(cmd.id, requested_by, "previewed", {"target": target, "action": action,
                                                               "params": cmd.params, "reasons": out["reasons"]}
@@ -831,7 +832,8 @@ class HelmService:
         inside = ("would", "adapter", "call")  # the preview's to say: they name what is in the house
         return [{k: v for k, v in a.items() if k not in inside} for a in await self._from_catalog(target, by, roles)]
 
-    async def _from_catalog(self, target: str, by: str, roles: list[str] | None) -> list[dict[str, Any]]:
+    async def _from_catalog(self, target: str, by: str, roles: list[str] | None,
+                            case_id: str | None = None) -> list[dict[str, Any]]:
         if not self.catalog.interfaces:
             return []
         thing, site = await self._look_up(target), await self._where(target)
@@ -839,7 +841,7 @@ class HelmService:
         person = bool(by.strip()) and ActorKind.of(by) is ActorKind.PERSON
 
         async def one(action: str, verb: str, act: CatalogAction) -> dict[str, Any]:
-            cmd = self._new(target, action, None, "api", "", None, None, site=site)
+            cmd = self._new(target, action, None, "api", "", case_id, None, site=site)
             said = await (self._ask_catalog(cmd, act, thing) if act.params else self._foresee_catalog(cmd, thing))
             policy = next((p for p in self.policies.policies if p.name == said["policy"]), None)
             said["own_approval"] = said["own_approval"] and person and bool(policy and have & set(policy.approvers))
@@ -880,11 +882,13 @@ class HelmService:
         return {"allowed": not reasons, "reasons": reasons} | await self._takes(policy, cmd) | {
                 "expected": None, "params": [p.model_dump(mode="json") for p in params]}
 
-    async def actions(self, target: str, by: str = "", roles: list[str] | None = None) -> list[dict[str, Any]]:
+    async def actions(self, target: str, by: str = "", roles: list[str] | None = None,
+                      case_id: str | None = None) -> list[dict[str, Any]]:
         """What ``by`` can ask of one target: the actions its adapter offers that a policy covers, each with what a preview
         says. ``own_approval`` is whether their own yes would count, so it is false for an agent, for someone without the role
         and when nobody is named. A target no adapter knows has none. What the catalog has a name for is listed by that name,
-        with only the values that are needed. Nothing changes, and nothing goes in the audit log."""
+        with only the values that are needed. ``case_id`` is the case it would be asked for from.
+        Nothing changes, and nothing goes in the audit log."""
         site = await self._where(target)
         have = roles_at(roles if roles is not None else self.roles_of(by), site)
         person = bool(by.strip()) and ActorKind.of(by) is ActorKind.PERSON
@@ -895,7 +899,7 @@ class HelmService:
                 offered[name] = {o.action: o for o in (o if isinstance(o, Offer) else Offer(action=o) for o in found)}
         out, named, unsaid = [], set(), ""
         try:
-            listed = await self._from_catalog(target, by, roles)
+            listed = await self._from_catalog(target, by, roles, case_id)
         except CatalogError as e:
             listed, unsaid = [], str(e)
         for a in listed:
@@ -910,7 +914,7 @@ class HelmService:
             for offer in offers.values():
                 if offer.action in named:
                     continue
-                cmd = self._new(target, offer.action, None, "api", "", None, None, site=site)
+                cmd = self._new(target, offer.action, None, "api", "", case_id, None, site=site)
                 policy, unsure = first(self.policies.policies, cmd)
                 lost = unsure or first(self.cfg.routes, cmd)[1]  # listed, so whoever looks sees why it can't be asked for
                 if not lost and (policy is None or self._route(cmd) != name):
