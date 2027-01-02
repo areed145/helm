@@ -414,6 +414,8 @@ def test_a_caller_for_an_exercise_acts_only_there() -> None:
         assert ask("POST", "/holds", "n", site="lake").status_code == 403
         valve = ask("POST", "/commands", "n", target="ent_VALVE", action="valve.open", reason="r").json()
         assert valve["state"] != "blocked", valve
+        shown = ask("GET", "/api/cards?entity=ent_VALVE&inside=ent_LAMP", "n").json()["cards"]
+        assert {r["text"] for x in shown for r in x["rows"]} == {"Open"}
         # another exercise isn't theirs either
         assert ask("PUT", "/api/setups/pad8", "o", **pretend | {"place": "site=pad8", "policies": []}).status_code == 200
         assert ask("POST", "/holds", "n", site="pad8").status_code == 403
@@ -512,7 +514,10 @@ async def test_a_caller_for_an_exercise_sees_only_its_own() -> None:
     assert api.post(f"/holds/{real.id}/lift", json={"reason": "x"}).status_code == 404
     assert api.post("/commands/preview", json={"target": "ent_LAMP", "action": "light.turn_on"}).status_code == 403
     assert api.get("/api/setups/pad7").status_code == 200 and api.get("/api/setups/lake").status_code == 404
-    seen = ("/api/me", "/api/setups/{site}", "/commands", "/commands/{command_id}", "/holds")
+    seen = ("/api/me", "/api/setups/{site}", "/commands", "/commands/{command_id}", "/holds", "/api/cards")
+    of_lamp = api.get("/api/cards", params={"entity": "ent_LAMP", "inside": "ent_VALVE"}).json()["cards"]
+    assert lamp.id not in str(of_lamp) and valve.id in str(of_lamp)
+    assert [r["text"] for c in of_lamp if c["id"] == "holds" for r in c["rows"]] == ["On hold by omar"]
     for r in api.app.routes:  # type: ignore[attr-defined]
         for how in (getattr(r, "methods", None) or set()) & {"GET", "PUT", "DELETE"}:
             path = r.path.replace("{site}", "pad7").replace("{command_id}", valve.id)

@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("helm.sight")
 
 ROUTES = {
-    "GET": {"/api/me", "/api/setups/{site}", "/commands", "/commands/{command_id}", "/holds"},
+    "GET": {"/api/me", "/api/cards", "/api/setups/{site}", "/commands", "/commands/{command_id}", "/holds"},
     "PUT": {"/api/setups/{site}"},
     "DELETE": {"/api/setups/{site}"},
     "POST": {"/commands/preview", "/commands", "/holds", "/holds/{hold_id}/lift",
