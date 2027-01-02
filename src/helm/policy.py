@@ -178,6 +178,8 @@ class Restart(BaseModel):
         if self.ordinary_after and not self.running:
             raise ValueError("restart.ordinary_after needs running: the values that show the equipment runs, so that stopping "
                              "what stood still already doesn't count")
+        if any(v is None or v == "" for v in self.running):
+            raise ValueError("restart.running has an empty value")
         if any(isinstance(v, bool) for v in self.running):  # as in confirm: YAML reads a bare on as true
             raise ValueError("restart.running has true or false: put on, off, yes or no in quotes")
         if bad := [r for r in self.fed_by if not r.strip() or "," in r]:

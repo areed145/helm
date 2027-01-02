@@ -690,7 +690,8 @@ class HelmService:
         if last is None or last.state is not CommandState.SUCCEEDED or not how.ordinary(last):
             return because
         seen = last.confirmation  # a stop of what stood still already stopped nothing, as after a trip
-        if seen is None or seen.state is not ConfirmState.CONFIRMED or not any(same_value(seen.was, v) for v in how.running):
+        if seen is None or seen.state is not ConfirmState.CONFIRMED or seen.already or not (
+                seen.was is not None and any(same_value(seen.was, v) for v in how.running)):
             return "Helm didn't see that its stop is what stopped it"
         unreal = cmd.site in self.exercises()
         since = [h for h in self.holds.since(at) if h.only_at in (None, cmd.site)

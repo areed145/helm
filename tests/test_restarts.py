@@ -322,6 +322,8 @@ def test_what_is_looser() -> None:
         Restart(ordinary_after=["unit.stop"])
     with pytest.raises(ValueError, match="in quotes"):
         Restart(running=[True])
+    with pytest.raises(ValueError, match="empty"):
+        Restart(running=[None])
     with pytest.raises(ValueError, match="at least one check"):
         Restart(checks={})
     with pytest.raises(ValueError, match="by name"):
