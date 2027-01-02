@@ -135,13 +135,15 @@ Nothing is listed unless a site says so. Then `PUT` or `DELETE /api/setups/{site
 - leave a listed policy out, or put another before it that could decide instead
 - give somebody a role that approves under a listed policy, or that agrees here
 - take a policy off the list, name another `role`, or call a real site an exercise
+- say that the site is somewhere else in Lattice (`namespace`, `place` or `hierarchy`), so that its equipment goes by other rules
 
 Until somebody else agrees, the old setup holds whole. What only makes a policy stricter is done at once. Two *people* have to want it, so when a
 service sends the setup, two people agree. `GET /waiting-changes` lists what waits. Without a yes it lapses after 24 hours. When the setup
 was changed meanwhile, it has to be asked again. What was agreed is for good, and the audit log has who asked, who agreed and why.
 
-Name a `role` that people hold: with sign-in, no person may change a setup, so without one nobody could agree. The list in the node's
-file counts at every real site, and its own policies are changed only there. Whoever can edit that file or the database isn't stopped.
+Name a `role` that people hold: with sign-in, no person may change a setup, so without one nobody could agree. Without sign-in it takes a
+person's own token with `may: [decide, setup]`. The list in the node's file counts at every real site, its `role` comes before a
+site's, and its own policies are changed only there. No other site can take the place of one that has such a list. Whoever can edit that file or the database isn't stopped.
 This never replaces a site's own management of change.
 
 ## Rate limits

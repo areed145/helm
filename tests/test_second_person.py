@@ -14,7 +14,7 @@ from helm.bus import own_registry
 from helm.db import now
 from helm.second_person import Asked, WaitingChange, loosens
 from helm.service import CommandError, HelmService
-from helm.setups import Setup
+from helm.setups import Setup, SetupError
 
 from .test_setups import bare, node
 
@@ -94,11 +94,16 @@ async def test_a_looser_policy_waits_and_the_old_one_holds() -> None:
         {k: v for k, v in PAD.items() if k != "second_person"},
         PAD | {"second_person": {"policies": ["gas*"]}},
         PAD | {"exercise": True, "namespace": "toy"},
+        PAD | {"namespace": "other"},
+        PAD | {"place": "site=void"},
+        PAD | {"hierarchy": "location"},
+        PAD | {"roles": PAD["roles"] | {"kim": ["owner@pad"]}},
+        with_gas(limits={"percent": {"min": "nan", "max": "nan", "required": True}}),
     ],
 )
 def test_what_waits(body: dict[str, Any]) -> None:
-    assert loosens(PAD, body) and loosens(PAD, None)
-    assert loosens({k: v for k, v in PAD.items() if k != "second_person"}, body) == []
+    assert loosens(PAD, body, "pad") and loosens(PAD, None, "pad")
+    assert loosens({k: v for k, v in PAD.items() if k != "second_person"}, body, "pad") == []
 
 
 @pytest.mark.parametrize(
@@ -113,7 +118,7 @@ def test_what_waits(body: dict[str, Any]) -> None:
     ],
 )
 def test_what_is_done_at_once(body: dict[str, Any]) -> None:
-    assert loosens(PAD, body) == []
+    assert loosens(PAD, body, "pad") == []
 
 
 def test_what_a_service_asks_for_takes_two_people_and_sending_it_again_keeps_the_yes() -> None:
@@ -153,8 +158,40 @@ def test_it_never_undoes_what_was_changed_since() -> None:
     assert svc.in_force()[0].approvals == 3 and len(svc.waiting_changes()) == 1
 
 
+def test_no_other_site_takes_its_place() -> None:
+    svc = ready()
+    loose = {"policies": [GAS | {"name": "loose", "approvals": 0}]}
+    for more in ({"place": "site=pad"}, {"hierarchy": "location", "namespace": "field"}):
+        if "namespace" in more:
+            svc = node(bare())
+            put(svc, PAD | {"namespace": "field"})
+        with pytest.raises(SetupError, match="take two people"):
+            svc.set_up("zed", Setup.model_validate(loose | more), "adam")
+    svc.set_up("zed", Setup.model_validate(loose), "adam")
+
+
+def test_nobody_hands_out_the_roles_of_the_nodes_file_or_says_who_agrees() -> None:
+    cfg = bare(policies=[GAS | {"name": "shut-in"}], second_person={"policies": ["shut-in", "lights"], "role": "boss"})
+    svc = node(cfg)
+    for role in ("owner", "boss@pad"):
+        assert asked(svc, {"roles": {"kim": [role]}}).role == "boss"
+    body = {"policies": [LIGHTS | {"approvals": 1}], "second_person": {"policies": ["zzz"], "role": "guest"}}
+    put(svc, body | {"roles": {"kim": ["guest"]}})
+    assert asked(svc, body | {"policies": [LIGHTS], "roles": {"kim": ["guest"]}}).role == "boss"
+
+
+def test_it_can_be_asked_again_after_another_change() -> None:
+    svc = ready()
+    old = asked(svc, with_gas(approvals=1))
+    put(svc, PAD | {"policies": [GAS, LIGHTS | {"approvals": 1}]})
+    new = asked(svc, with_gas(approvals=1))
+    assert new.id != old.id
+    svc.agree(new.id, "sam")
+    assert [r["event"] for r in svc.audit.entries("setup:pad")].count("change_withdrawn") == 1
+
+
 def test_taking_a_site_down_waits_and_the_file_lists_too() -> None:
-    svc = ready(second_person={"policies": ["lights"]})
+    svc = ready(second_person={"policies": ["lights"], "role": "boss"})
     with pytest.raises(Asked) as e:
         svc.take_down("pad", "adam", why="Closed")
     svc.agree(e.value.waiting.id, "sam")

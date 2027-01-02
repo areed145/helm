@@ -34,7 +34,7 @@ from .policy import Limit, Policies, Policy, first, narrow, roles_at
 from .reach import LatticeNames, LatticeSites, Projects, SiteFinder
 from .second_person import LONG, Asked, ChangeStore, SecondPersonConfig, WaitingChange, loosens
 from .settings import TOKEN, parse_duration
-from .setups import NotTheirs, Plan, Running, Setup, SetupStore, Stored, merge, warnings
+from .setups import NotTheirs, Plan, Running, Setup, SetupError, SetupStore, Stored, merge, warnings
 
 log = logging.getLogger("helm.service")
 BEAT = 10.0  # seconds between two signs that a Helm is still carrying out a command
@@ -274,7 +274,8 @@ class HelmService:
             run = self._run_by({s: wanted[s] for s in dict.fromkeys([*(r["site"] for r in rows), site]) if s in wanted})
             body, had = loads(dumps(setup.stored())), next((r["body"] for r in rows if r["site"] == site), None)
             changed = body != had
-            does = loosens(had, body, self._file_lists(site, had)) if changed else []
+            self._stands_in(site, body, had, rows)
+            does = loosens(had, body, site, self._file_lists(site), self.file.policies) if changed else []
             plan = Plan(site=site, changed=changed, names=setup.names(),
                         warnings=warnings(run.cfg, setup, site, self.finder is not None))
             if dry_run:
@@ -312,7 +313,7 @@ class HelmService:
             self._for_exercise(site, only)
             gone = self.setup(site)
             had = gone.setup.stored()
-            waits = self._second(site, None, had, loosens(had, None, self._file_lists(site, had)), by, by_id, why, only, agreed)
+            waits = self._second(site, None, had, loosens(had, None, site, self._file_lists(site)), by, by_id, why, only, agreed)
             if waits is None:
                 self.setups.remove(site)
                 self._setup_event("removed", site, by, gone.setup, agreed)
@@ -329,9 +330,29 @@ class HelmService:
         self.outbox.record(f"setup.{what}", f"setup:{site}", {"site": site, "by": by, **setup.names(), **two}, actor=by)
 
     # -- a second person ---------------------------------------------------------------------------------------
-    def _file_lists(self, site: str, had: Any) -> SecondPersonConfig | None:
-        """What the node's file lists, which counts at every site that is real now."""
-        return self.file.second_person if (had or site == self.file.site) and site not in self.exercises() else None
+    def _file_lists(self, site: str) -> SecondPersonConfig | None:
+        """What the node's file lists, which counts at every site that isn't an exercise now."""
+        return self.file.second_person if site not in self.exercises() else None
+
+    def _stands_in(self, site: str, body: dict[str, Any], had: dict[str, Any] | None, rows: list[dict[str, Any]]) -> None:
+        """Refuse a setup that says it is the place of another site, whose targets would then go by its rules instead of those
+        that take two people there, or that says how that site is found."""
+        own, scheme = self.projects.own, self.file.lattice.scheme if self.file.lattice else "site"
+
+        def at(name: str, b: dict[str, Any]) -> tuple[str, str]:
+            return b.get("namespace") or own, b.get("place") or f"{scheme}={name}"
+
+        for r in rows:
+            b = r["body"]
+            lists = [b.get("second_person") or {}, self.file.second_person.model_dump() if not b.get("exercise") else {}]
+            if r["site"] == site or not any(x.get("policies") for x in lists):
+                continue
+            if at(site, body) == at(r["site"], b) and (had is None or at(site, had) != at(site, body)):
+                raise SetupError(f"{site}'s place is {r['site']}'s, which has policies that take two people to loosen")
+            up = body.get("hierarchy")
+            if up and up != (had or {}).get("hierarchy") and not b.get("hierarchy") and at(site, body)[0] == at(r["site"], b)[0]:
+                raise SetupError(f"{site}'s hierarchy would say how {r['site']} is found, which has policies that take two "
+                                 f"people to loosen: say it in {r['site']}'s setup first")
 
     def _second(self, site: str, body: dict[str, Any] | None, had: dict[str, Any] | None, does: list[str], by: str,
                 by_id: str | None, why: str, only: list[str] | None, agreed: WaitingChange | None) -> WaitingChange | None:
@@ -344,10 +365,14 @@ class HelmService:
         old = next((r for r in self.changes.rows() if r["site"] == site), None)
         if old and not _same(by, by_id, old["by"], old["by_id"]):
             raise CommandError(f"{old['by']} asked for a change to this already: answer that one first ({old['title']})")
-        if old and (loads(old["setup"]) if old["setup"] else None, loads(old["does"]), old["why"]) == (body, does, said):
+        if old and ((loads(old["setup"]) if old["setup"] else None, loads(old["was"]), loads(old["does"]), old["why"])
+                    == (body, had, does, said)):
             return self.changes.shown(old)
-        lists = [SecondPersonConfig.model_validate((had or {}).get("second_person") or {}), self._file_lists(site, had)]
-        role = next((x.role for x in lists if x and x.policies and x.role), None)
+        if old:  # something else instead
+            self._change_event("withdrawn", self.changes.shown(old), by)
+        # the file's comes first, so that no setup says who agrees to what the file lists
+        lists = [self._file_lists(site), SecondPersonConfig.model_validate((had or {}).get("second_person") or {})]
+        role = next((x.role for x in lists if x and x.policies), None)
         w = self.changes.shown(self.changes.add(site, body, had, does, by, by_id, said, role, only))
         self._change_event("asked", w, by)
         return w

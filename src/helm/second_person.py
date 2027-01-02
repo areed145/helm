@@ -16,7 +16,7 @@ Whoever can edit the node's file or its database isn't stopped, and this never r
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime, timedelta
 from fnmatch import fnmatchcase
 from typing import Any
@@ -94,8 +94,8 @@ class Asked(Exception):
 def _limit(name: str, had: Limit | None, new: Limit) -> str | None:
     if had is None:
         return f"takes {name}"
-    low = had.min is not None and (new.min is None or new.min < had.min)
-    high = had.max is not None and (new.max is None or new.max > had.max)
+    low = had.min is not None and not (new.min is not None and new.min >= had.min)  # so that one that is no number is looser
+    high = had.max is not None and not (new.max is not None and new.max <= had.max)
     more = had.allowed is not None and (new.allowed is None or any(v not in had.allowed for v in new.allowed))
     return f"allows more of {name}" if low or high or more or had.required and not new.required else None
 
@@ -122,14 +122,21 @@ def weaker(had: Policy, new: Policy) -> list[str]:
     return out
 
 
-def loosens(had: dict[str, Any] | None, new: dict[str, Any] | None, file: SecondPersonConfig | None = None) -> list[str]:
-    """What a setup, as it is stored, would loosen of what the one before it listed, or the node's ``file`` does."""
-    had, new = had or {}, new or {}
+PLACES = ("namespace", "place", "hierarchy")  # what says which targets are at a site
+
+
+def loosens(had: dict[str, Any] | None, new: dict[str, Any] | None, site: str, file: SecondPersonConfig | None = None,
+            files: Sequence[Policy] = ()) -> list[str]:
+    """What a site's setup, as it is stored, would loosen of what the one before it listed, or the node's ``file`` does, whose
+    own policies are ``files``. ``file`` is None for a site that isn't real."""
+    here, had, new = had is not None, had or {}, new or {}
     own = SecondPersonConfig.model_validate(had.get("second_person") or {})
     lists = [x for x in (own, file) if x and x.policies]
-    if not lists:
+    if not lists or not here and new.get("exercise"):  # a new exercise has people of its own, and nothing real
         return []
     out = ["all of it is an exercise"] if new.get("exercise") and not had.get("exercise") else []
+    if here and new:
+        out += [f"it is somewhere else in Lattice ({k})" for k in PLACES if had.get(k) != new.get(k)]
     if own.policies:
         said = SecondPersonConfig.model_validate(new.get("second_person") or {})
         out += [f"{p!r} is off the list" for p in own.policies if p not in said.policies]
@@ -137,6 +144,7 @@ def loosens(had: dict[str, Any] | None, new: dict[str, Any] | None, file: Second
     before, after = ([Policy.model_validate(p) for p in x.get("policies") or []] for x in (had, new))
     is_now = {p.name: p for p in after}
     approve: set[str] = {x.role for x in lists if x.role}
+    approve |= {r for p in files if file and file.has(p.name) and p.approvals for r in p.approvers}
     for i, p in enumerate(before):
         if not any(x.has(p.name) for x in lists):
             continue
@@ -147,9 +155,13 @@ def loosens(had: dict[str, Any] | None, new: dict[str, Any] | None, file: Second
         first = [(x.name, x.match) for x in before[:i]]
         out += [f"{x.name!r} decides before {p.name!r}" for x in after[: after.index(q)] if (x.name, x.match) not in first]
         approve |= set(q.approvers) if q.approvals else set()
+
+    def plain(held: Iterable[str]) -> set[str]:  # owner@pad is owner at pad, which is all that a role in its setup is
+        return {r.removesuffix(f"@{site}") for r in held}
+
     roles = had.get("roles") or {}
     for person, held in (new.get("roles") or {}).items():
-        if got := [r for r in held if r in approve and r not in (roles.get(person) or [])]:
+        if got := sorted(plain(held) & plain(approve) - plain(roles.get(person) or [])):
             out.append(f"{person} gets the role {', '.join(got)}")
     return out
 

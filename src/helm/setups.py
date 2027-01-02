@@ -196,8 +196,9 @@ def warnings(cfg: Config, setup: Setup, site: str, placed: bool) -> list[str]:
         out = [f"this node has no lattice to ask what is at {site}, so it refuses every command there"]
     two = setup.second_person
     if two and two.policies and not two.role and not any(
-            May.SETUP in (c.may or ()) and c.kind is ActorKind.PERSON for c in cfg.http.callers):
-        out.append("no person may change a setup here, so nobody can agree to loosen a policy: name a role under second_person")
+            {May.SETUP, May.DECIDE} <= set(c.may or ()) and c.kind is ActorKind.PERSON for c in cfg.http.callers):
+        out.append("no person may both decide and change a setup here, so nobody can agree to loosen a policy: "
+                   "name a role under second_person")
     if cfg.sign_in:  # then people's own groups give them roles this node can't list
         return out
     held = {r for roles in cfg.roles.values() for r in roles_at(roles, site)}
