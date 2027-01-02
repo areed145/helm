@@ -64,6 +64,10 @@ async def start(svc: HelmService, target: str = "ent_UNIT", by: str = "cal", **k
     return await svc.request(target, "unit.start", requested_by=by, **{"reason": WHY, "checked": CHECKS} | kw)
 
 
+async def offers(target: str) -> list[str]:
+    return ["unit.start"]
+
+
 async def stop(svc: HelmService, target: str = "ent_UNIT", seen: ConfirmState | None = ConfirmState.CONFIRMED,
                was: str | None = "on") -> None:
     """Stop it, and have Helm see that it stopped."""
@@ -121,6 +125,12 @@ async def test_a_start_right_after_a_stop_is_an_ordinary_one() -> None:
     # it was started since, so if it stands still now, Helm isn't what stopped it
     assert (await start(svc)).restart is not None
     await stop(svc)
+    for case, again in ((None, False), ("case_1", True)):  # and whoever is about to ask is told so
+        said = await svc.preview("ent_UNIT", "unit.start", requested_by="adam", case_id=case)
+        assert (said["restart"] is not None) is again
+        svc.adapters["house"].offers = offers  # type: ignore[attr-defined]
+        [offer] = await svc.actions("ent_UNIT", "adam", case_id=case)
+        assert (offer["restart"] is not None) is again
     assert (await start(svc, case_id="case_1")).restart is not None
 
 
