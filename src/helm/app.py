@@ -18,7 +18,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field, model_validator
 
-from . import __version__
+from . import __version__, cards
 from .by_project import MOST, ByProject
 from .catalog import CatalogError
 from .config import Config
@@ -309,6 +309,12 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
         else:
             rows = ByProject(svc).commands(project, limit, **which) if project else svc.commands(limit=limit, **which)
         return await svc.shown(rows)
+
+    @app.get("/api/cards")
+    async def things_cards(who: Reader, entity: str, inside: list[str] = Query([], max_length=1000)) -> dict[str, Any]:  # noqa: B008
+        """What to show about one thing, as the cards that every piece offers in one shape: the commands that wait, what is on
+        hold, and the commands before. ``inside`` has the ids of the things in it, for what waits or is on hold there."""
+        return {"cards": cards.about(Sight(svc, who.exercises), entity, inside)}
 
     @app.get("/commands/{command_id}")
     async def command(who: Reader, command_id: str, by: str | None = None) -> dict[str, Any]:
