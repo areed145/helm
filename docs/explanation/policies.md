@@ -160,6 +160,7 @@ after anything but an ordinary stop:
       clear: Everybody is clear of it
       cause: Why it stopped is known and dealt with
     ordinary_after: [compressor.stop]    # soon after one of these, it is an ordinary start
+    running: [running, starting]         # what its last value on Relay is while it runs
     fed_by: [powered_by]                 # relations in Lattice from a thing to what feeds it
 ```
 
@@ -167,7 +168,8 @@ Nothing of it holds for a policy without `restart`. `restart: {}` takes the defa
 
 - **Match only what starts.** A stop under the same policy would take two people as well, so give it a policy of its own.
 - **`ordinary_after`** lists actions with wildcards, as in `match`. Helm has to [see such a stop work](#confirming), so with `confirm: false`
-  on the stop every start takes two people. It counts for `ordinary_within` (`1h`). In that time Helm doesn't notice when somebody starts it
+  on the stop every start takes two people. The value on Relay before the stop
+  has to have been one of those in `running`: one that says `tripped`, or none at all, and the stop doesn't count. It counts for `ordinary_within` (`1h`). In that time Helm doesn't notice when somebody starts it
   by hand and it trips, so leave `ordinary_after` out where that can happen.
 - **`fed_by`** reads from the thing to its feeder: a well is `powered_by` its pad. It counts for what is in the
   thing and what the thing is part of too, Helm follows it on to what feeds the feeder, and starting what a feeder is part of counts as

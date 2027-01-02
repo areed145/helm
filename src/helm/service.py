@@ -681,6 +681,8 @@ class HelmService:
                              "WHERE a.event = 'started' AND a.at >= ? AND c.id <> ? ORDER BY a.seq DESC",
                              (iso(now() - parse_duration(how.ordinary_within)), cmd.id))
         ran = [(Command.model_validate(loads(r["body"])), str(r["at"])) for r in rows]
+        own = next((i for i, (c, _) in enumerate(ran) if c.target == cmd.target), len(ran))
+        ran = ran[:own + 1]  # what came before its own last one doesn't matter
         same = await self._one_thing(cmd.target, [c.target for c, _ in ran])
         if None in same:
             return f"Helm can't tell what was done to {cmd.target} by another id"
@@ -688,7 +690,7 @@ class HelmService:
         if last is None or last.state is not CommandState.SUCCEEDED or not how.ordinary(last):
             return because
         seen = last.confirmation  # a stop of what stood still already stopped nothing, as after a trip
-        if seen is None or seen.state is not ConfirmState.CONFIRMED or seen.already:
+        if seen is None or seen.state is not ConfirmState.CONFIRMED or not any(same_value(seen.was, v) for v in how.running):
             return "Helm didn't see that its stop is what stopped it"
         unreal = cmd.site in self.exercises()
         since = [h for h in self.holds.since(at) if h.only_at in (None, cmd.site)
@@ -1291,6 +1293,7 @@ class HelmService:
                 value = before[1]
                 cmd.confirmation = Confirmation(expected=cmd.expected, until=now() + parse_duration(policy.confirm.within),
                                                 since=since, before=when(value, cmd.expected) if value else None,
+                                                was=value["value"] if value and value.get("quality") == "good" else None,
                                                 already=value is not None and right(value, cmd.expected),
                                                 clock_s=clock_s(result))
             self._save(cmd)

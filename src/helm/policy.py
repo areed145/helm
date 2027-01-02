@@ -164,6 +164,8 @@ class Restart(BaseModel):
     ordinary_after: list[str] = Field(default_factory=list, description="Actions that stop it on purpose. Soon after one that "
                                                                         "was seen to work, with no hold and no case since, it is "
                                                                         "an ordinary start")
+    running: list[Any] = Field(default_factory=list, description="The values that show it runs. Such a stop counts only when one "
+                                                                 "of these was there before it. Needed with ordinary_after")
     ordinary_within: str = Field("1h", description="How long after such a stop that holds")
     fed_by: list[str] = Field(default_factory=list, description="Relations in Lattice from a thing to what feeds it. While "
                                                                 "someone works on the thing, what feeds it isn't started either")
@@ -173,6 +175,11 @@ class Restart(BaseModel):
         if not self.checks or any(not k.strip() or not v.strip() for k, v in self.checks.items()):
             raise ValueError("restart.checks needs at least one check, each with an id and words")
         parse_duration(self.ordinary_within)
+        if self.ordinary_after and not self.running:
+            raise ValueError("restart.ordinary_after needs running: the values that show the equipment runs, so that stopping "
+                             "what stood still already doesn't count")
+        if any(isinstance(v, bool) for v in self.running):  # as in confirm: YAML reads a bare on as true
+            raise ValueError("restart.running has true or false: put on, off, yes or no in quotes")
         if bad := [r for r in self.fed_by if not r.strip() or "," in r]:
             raise ValueError(f"restart.fed_by lists relations by name: {bad}")
         return self

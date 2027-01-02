@@ -108,6 +108,7 @@ def _restart(had: Restart | None, new: Restart | None) -> list[str]:
     out = [f"doesn't ask for the check {k!r}" for k in had.checks if k not in new.checks]
     out += [f"words the check {k!r} another way" for k, v in had.checks.items() if k in new.checks and new.checks[k] != v]
     out += [f"takes a start after {a} for an ordinary one" for a in new.ordinary_after if a not in had.ordinary_after]
+    out += [f"takes {v!r} for running" for v in new.running if v not in had.running]
     if new.ordinary_after and parse_duration(new.ordinary_within) > parse_duration(had.ordinary_within):
         out.append("takes a start for an ordinary one for longer")
     return out + [f"starts what feeds equipment ({r}) while someone works on it" for r in had.fed_by if r not in new.fed_by]

@@ -90,7 +90,7 @@ equipment and nobody may know why it stopped. Where a policy has a [`restart`](p
 | The reason | Optional | Needed: why it stopped and what was done about it |
 
 **It is ordinary only when Helm knows it is:** the last thing Helm did to it, within the last hour, was to stop it, Helm
-[saw it stop](#did-it-take-effect), nobody had a hold on it or worked in it since, and no case asks for it. A stop of what stood still already,
+[saw that it ran before and stopped](#did-it-take-effect), nobody had a hold on it or worked in it since, and no case asks for it. A stop of what stood still already,
 as after a trip, doesn't count, and neither does one that Helm can't confirm. A command's `restart` says why it isn't one. Both people's checks are in the audit log. Helm can't look whether
 somebody is at the equipment, so it asks people who can.
 

@@ -22,6 +22,7 @@ from helm.second_person import weaker
 from helm.service import CommandError, HelmService
 
 from .conftest import calls, config
+from .test_confirm import House
 
 CHECKS = ["clear", "cause"]
 WHY = "It tripped on a stuck drain, which is free now"
@@ -53,7 +54,7 @@ def lattice(req: httpx.Request) -> httpx.Response:
 def service(handler: Any = lattice, **restart: Any) -> HelmService:
     finder = LatticeSites(LatticeConfig(url="http://lattice", namespace="field"), httpx.MockTransport(handler))
     starts = {"name": "starts", "match": {"action": "unit.start"}, "approvers": ["owners"],
-              "restart": {"ordinary_after": ["unit.stop"], "fed_by": ["powered_by", "driven_by"]} | restart}
+              "restart": {"ordinary_after": ["unit.stop"], "running": ["on"], "fed_by": ["powered_by", "driven_by"]} | restart}
     stops = {"name": "stops", "match": {"action": "unit.stop"}}
     return HelmService(config(policies=[starts, stops], roles={"adam": ["owners"], "bea": ["owners"], "dee": ["owners"]}),
                        Database("memory"), MemoryBus("helm", "lake"), finder=finder)
@@ -64,12 +65,12 @@ async def start(svc: HelmService, target: str = "ent_UNIT", by: str = "cal", **k
 
 
 async def stop(svc: HelmService, target: str = "ent_UNIT", seen: ConfirmState | None = ConfirmState.CONFIRMED,
-               already: bool = False) -> None:
+               was: str | None = "on") -> None:
     """Stop it, and have Helm see that it stopped."""
     c = await svc.request(target, "unit.stop", requested_by="cal")
     assert c.state is CommandState.SUCCEEDED
     c.confirmation = Confirmation(state=seen, expected=Expected(value="off"), until=c.updated, since=c.updated,
-                                  already=already) if seen else None
+                                  was=was) if seen else None
     svc._save(c)
 
 
@@ -143,14 +144,37 @@ async def test_a_stop_that_failed_or_a_hold_since_makes_it_a_restart() -> None:
     assert (await start(svc)).restart is not None
 
 
-@pytest.mark.parametrize(("seen", "already"), [
-    (None, False), (ConfirmState.WAITING, False), (ConfirmState.UNCONFIRMED, False), (ConfirmState.CONFIRMED, True)])
-async def test_a_stop_that_stopped_nothing_makes_no_ordinary_start(seen: ConfirmState | None, already: bool) -> None:
+@pytest.mark.parametrize(("seen", "was"), [
+    (None, "on"), (ConfirmState.WAITING, "on"), (ConfirmState.UNCONFIRMED, "on"), (ConfirmState.CONFIRMED, "off"),
+    (ConfirmState.CONFIRMED, "tripped"), (ConfirmState.CONFIRMED, None)])
+async def test_a_stop_that_stopped_nothing_makes_no_ordinary_start(seen: ConfirmState | None, was: str | None) -> None:
     svc = service()  # it tripped, and someone presses Stop and then Start
     for by in ("adam", "agent:seer"):
-        await stop(svc, seen=seen, already=already)
+        await stop(svc, seen=seen, was=was)
         c = await start(svc, by=by)
         assert c.state is CommandState.PENDING and c.restart is not None and "didn't see" in c.restart.because
+
+
+@pytest.mark.parametrize(("before", "quality", "ordinary"), [
+    ("unlocked", "good", True), ("locked", "good", False), ("tripped", "good", False), ("unlocked", "uncertain", False),
+    (None, "good", False)])
+async def test_what_it_was_before_the_stop_is_what_relay_had(before: str | None, quality: str, ordinary: bool) -> None:
+    """The whole way, with a pretend house: lock.lock stands for the stop, and lock.unlock for the start."""
+    house = House()
+    house.svc.policies.policies.insert(0, Policy.model_validate({
+        "name": "starts", "match": {"action": "lock.unlock"},
+        "restart": {"ordinary_after": ["lock.lock"], "running": ["unlocked"]}}))
+    house.svc.policies._interlocks["starts"] = []
+    if before is None:
+        house.bus.last = {}
+    else:
+        house.say(before, quality)
+    stopped = await house.ask()
+    house.say("locked")
+    await house.svc.confirm(now() + timedelta(seconds=31))
+    assert house.now(stopped)[0] is ConfirmState.CONFIRMED
+    c = await house.ask("lock.unlock")
+    assert (c.restart is None) is ordinary, c
 
 
 async def test_a_stop_counts_for_a_while_only_and_by_any_id() -> None:
@@ -292,8 +316,12 @@ def test_what_is_looser() -> None:
     assert weaker(had, had) == [] and weaker(policy(), had) == []
     assert weaker(had, policy()) == ["doesn't take a second person to start it again"]
     assert "is approved by others" in weaker(had, policy(approvers=[], restart={"fed_by": ["powered_by"]}))
-    looser = weaker(had, policy(restart={"checks": {"clear": "Fine"}, "ordinary_after": ["*"]}))
-    assert len(looser) == 4, looser
+    looser = weaker(had, policy(restart={"checks": {"clear": "Fine"}, "ordinary_after": ["*"], "running": ["off"]}))
+    assert len(looser) == 5, looser
+    with pytest.raises(ValueError, match="needs running"):
+        Restart(ordinary_after=["unit.stop"])
+    with pytest.raises(ValueError, match="in quotes"):
+        Restart(running=[True])
     with pytest.raises(ValueError, match="at least one check"):
         Restart(checks={})
     with pytest.raises(ValueError, match="by name"):
