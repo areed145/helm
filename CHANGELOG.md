@@ -7,6 +7,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- What takes two people to loosen (areed145/relay#748): `second_person` in the config file or a site's setup lists policies. A setup that loosens one, puts
+  another before it, or takes it off the list answers `202` and waits until somebody else agrees. `GET /waiting-changes` with `agree` and `turn-down`, and
+  the kinds `control.setup_change.*`, are new. Without such a list nothing changes. Register the kinds at the Relay hub again.
 - `helm hold-all --by <person> --reason <why>` holds every command (#109), for after the store was put back from a backup.
 - The console's project picker shows a project's label where there is one, and its name where there isn't (areed145/relay#798). The file is Relay's, the same in every piece.
 - `helm mcp --transport http` takes `--host` (areed145/relay#738), so that agents on other machines can reach it. It doesn't start on an address open to

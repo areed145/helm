@@ -31,8 +31,11 @@ anyone else is refused. With only the shared token, or none, they are needed and
 | `GET /api/measures?days=` | [How the commands](../explanation/commands.md#measures) of the last `days` (7, up to 90) went |
 | `GET /api/policies` | The policies, in order |
 | `GET /api/setups`, `GET /api/setups/{site}` | What each site adds to this node: `site`, `at`, `by` and the `setup` as it was sent, with its `namespace` and `place` when it is part of [another project](../how-to/set-up-a-site.md#several-projects-on-one-node) |
-| `PUT /api/setups/{site}?dry_run=&by=` | Set a site up, or change it, without a restart. See [Set up a site](../how-to/set-up-a-site.md). Answers `{"site", "changed", "names", "warnings"}`; `dry_run=true` only checks. 409 when a policy's name is taken or an adapter isn't here, 422 when it doesn't load |
-| `DELETE /api/setups/{site}?by=` | Take everything a site added away |
+| `PUT /api/setups/{site}?dry_run=&by=&why=` | Set a site up, or change it, without a restart. See [Set up a site](../how-to/set-up-a-site.md). Answers `{"site", "changed", "names", "warnings"}`; `dry_run=true` only checks. 409 when a policy's name is taken or an adapter isn't here, 422 when it doesn't load. `202` with `{"asked": true, "waiting", "says"}` when it loosens a policy that [takes two people](../explanation/policies.md#a-second-person), and then nothing changed yet |
+| `DELETE /api/setups/{site}?by=&why=` | Take everything a site added away. `202` as above |
+| `GET /waiting-changes` | The setups that wait for [a second person](../explanation/policies.md#a-second-person), the oldest first: `id`, `title`, all it `does`, `site`, `by`, `why`, `lapses`, `agreed`, how many more it `needs`, and the `role` that agrees |
+| `POST /waiting-changes/{id}/agree` | `{"by": ...}`: want it too. `{"made", "waiting"}`. 409 for whoever asked, an agent or a service, and somebody without the role |
+| `POST /waiting-changes/{id}/turn-down` | `{"by": ..., "why": ...}`: say no, with why, or take back your own |
 | `GET /api/me` | Who this request is from: `name` (null if the token doesn't say), `kind`, `roles`, `may` |
 | `GET /api/info` | Site, Relay connection, holds, unsent and refused events, adapters, policies, audit check |
 | `GET /healthz` | Liveness: 200 while it can answer. `ok` is false, with a `detail`, while an event is refused by its check or a site's setup is left out |

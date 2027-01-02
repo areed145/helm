@@ -32,6 +32,7 @@ from .measures import MOST_DAYS, Measures, measure
 from .models import ActorKind, Approval, Command, CommandState, Confirmation, ConfirmState, Expected, Hold, Offer, Owner, Param
 from .policy import Limit, Policies, Policy, first, narrow, roles_at
 from .reach import LatticeNames, LatticeSites, Projects, SiteFinder
+from .second_person import LONG, Asked, ChangeStore, SecondPersonConfig, WaitingChange, loosens
 from .settings import TOKEN, parse_duration
 from .setups import NotTheirs, Plan, Running, Setup, SetupStore, Stored, merge, warnings
 
@@ -115,6 +116,7 @@ class HelmService:
             if r.adapter not in self.adapters:
                 raise ValueError(f"route to unknown adapter {r.adapter!r}")
         self.setups = SetupStore(db)
+        self.changes = ChangeStore(db, _same)
         self.left_out: dict[str, str]  # a stored setup that no longer fits the file, and why
         self.policies: Policies
         self._read: list[dict[str, Any]] | None = None  # the stored setups this goes by
@@ -147,6 +149,10 @@ class HelmService:
             await asyncio.sleep(every)
             with contextlib.suppress(Exception):
                 self.expire()
+            try:
+                self.lapse()
+            except Exception:
+                log.exception("could not let go of changes that nobody answered")
             try:
                 self.settle_lost()
             except Exception:
@@ -253,9 +259,11 @@ class HelmService:
             raise NotTheirs(f"this token is for exercises, and {', '.join(who)} can be real: a caller made up for {site} says "
                             "exercises in http.callers")
 
-    def set_up(self, site: str, setup: Setup, by: str, *, dry_run: bool = False, only: list[str] | None = None) -> Plan:
+    def set_up(self, site: str, setup: Setup, by: str, *, dry_run: bool = False, only: list[str] | None = None, why: str = "",
+               by_id: str | None = None, agreed: WaitingChange | None = None) -> Plan:
         """Put a site's setup to work, in place of the one it had. The same one again changes nothing. ``dry_run``
-        checks it against everything else here and says what it would do. ``only`` has the sites of a caller for exercises."""
+        checks it against everything else here and says what it would do. ``only`` has the sites of a caller for exercises.
+        One that loosens a policy that takes two people raises ``Asked``, and waits (:mod:`helm.second_person`)."""
         if not TOKEN.match(site):
             raise ValueError(f"site {site!r} must be lowercase letters, digits, '-' or '_'")
         with self.db.transaction():
@@ -264,14 +272,20 @@ class HelmService:
             sound, _ = self._sound([r for r in rows if r["site"] != site])
             wanted = sound | {site: setup}
             run = self._run_by({s: wanted[s] for s in dict.fromkeys([*(r["site"] for r in rows), site]) if s in wanted})
-            changed = loads(dumps(setup.stored())) != next((r["body"] for r in rows if r["site"] == site), None)
+            body, had = loads(dumps(setup.stored())), next((r["body"] for r in rows if r["site"] == site), None)
+            changed = body != had
+            does = loosens(had, body, self._file_lists(site, had)) if changed else []
             plan = Plan(site=site, changed=changed, names=setup.names(),
                         warnings=warnings(run.cfg, setup, site, self.finder is not None))
             if dry_run:
+                plan.warnings += [f"it takes two people, so it would wait for a second one: {'; '.join(does)}"] if does else []
                 return plan
-            if changed:
+            waits = self._second(site, body, had, does, by, by_id, why, only, agreed)
+            if changed and waits is None:
                 self.setups.put(site, setup, by)
-                self._setup_event("changed", site, by, setup)
+                self._setup_event("changed", site, by, setup, agreed)
+        if waits:
+            raise Asked(waits)
         self._catch_up()
         return plan
 
@@ -290,19 +304,125 @@ class HelmService:
             out.append(f"{lost}, so every command at {site} is refused: say what the site is there as place in the setup")
         return out
 
-    def take_down(self, site: str, by: str, *, only: list[str] | None = None) -> Stored:
-        """Take away everything a site added. What only its policies allowed is refused again."""
+    def take_down(self, site: str, by: str, *, only: list[str] | None = None, why: str = "", by_id: str | None = None,
+                  agreed: WaitingChange | None = None) -> Stored:
+        """Take away everything a site added. What only its policies allowed is refused again. One that has a policy that takes
+        two people waits for the second, since the site could be set up again without it."""
         with self.db.transaction():
             self._for_exercise(site, only)
             gone = self.setup(site)
-            self.setups.remove(site)
-            self._setup_event("removed", site, by, gone.setup)
+            had = gone.setup.stored()
+            waits = self._second(site, None, had, loosens(had, None, self._file_lists(site, had)), by, by_id, why, only, agreed)
+            if waits is None:
+                self.setups.remove(site)
+                self._setup_event("removed", site, by, gone.setup, agreed)
+        if waits:
+            raise Asked(waits)
         self._catch_up()
         return gone
 
-    def _setup_event(self, what: str, site: str, by: str, setup: Setup) -> None:
+    def _setup_event(self, what: str, site: str, by: str, setup: Setup, agreed: WaitingChange | None = None) -> None:
+        two = {"agreed_by": agreed.agreed, "why": agreed.why} if agreed else {}
         self.audit.append(f"setup:{site}", by, f"setup_{what}", setup.stored())
-        self.outbox.record(f"setup.{what}", f"setup:{site}", {"site": site, "by": by, **setup.names()}, actor=by)
+        if two:
+            self.audit.append(f"setup:{site}", by, "setup_agreed", {"change_id": agreed.id if agreed else None, **two})
+        self.outbox.record(f"setup.{what}", f"setup:{site}", {"site": site, "by": by, **setup.names(), **two}, actor=by)
+
+    # -- a second person ---------------------------------------------------------------------------------------
+    def _file_lists(self, site: str, had: Any) -> SecondPersonConfig | None:
+        """What the node's file lists, which counts at every site that is real now."""
+        return self.file.second_person if (had or site == self.file.site) and site not in self.exercises() else None
+
+    def _second(self, site: str, body: dict[str, Any] | None, had: dict[str, Any] | None, does: list[str], by: str,
+                by_id: str | None, why: str, only: list[str] | None, agreed: WaitingChange | None) -> WaitingChange | None:
+        """Keep a setup that loosens what takes two people, in the caller's transaction. None when it may go on."""
+        if agreed is not None or not does:
+            return None
+        said = why.strip() or f"Sent by {by}"
+        if len(said) > LONG:
+            raise CommandError(f"why is at most {LONG} characters")
+        old = next((r for r in self.changes.rows() if r["site"] == site), None)
+        if old and not _same(by, by_id, old["by"], old["by_id"]):
+            raise CommandError(f"{old['by']} asked for a change to this already: answer that one first ({old['title']})")
+        if old and (loads(old["setup"]) if old["setup"] else None, loads(old["does"]), old["why"]) == (body, does, said):
+            return self.changes.shown(old)
+        lists = [SecondPersonConfig.model_validate((had or {}).get("second_person") or {}), self._file_lists(site, had)]
+        role = next((x.role for x in lists if x and x.policies and x.role), None)
+        w = self.changes.shown(self.changes.add(site, body, had, does, by, by_id, said, role, only))
+        self._change_event("asked", w, by)
+        return w
+
+    def _change_event(self, what: str, w: WaitingChange, by: str, **more: Any) -> None:
+        about = {"change_id": w.id, "title": w.title, "asked_by": w.by, "why": w.why, "agreed_by": w.agreed, "needs": w.needs}
+        about |= more
+        self.audit.append(f"setup:{w.site}", by, f"change_{what}", about | {"does": w.does})
+        data = {"site": w.site, "by": by, "lapses": iso(w.lapses), **about} | ({"role": w.role} if w.role else {})
+        self.outbox.record(f"setup_change.{what}", w.id, data, correlation=w.id, actor=by)
+
+    def waiting_changes(self) -> list[WaitingChange]:
+        """The setups that wait for a second person, the oldest first."""
+        return [self.changes.shown(r) for r in self.changes.rows()]
+
+    def _may_answer(self, w: WaitingChange, by: str, by_id: str | None, roles: list[str] | None, setup: bool) -> None:
+        self._person(by, "answer", "a change")
+        self._keep_apart(by, by_id, w.site, f"{w.site}'s setup")
+        if w.role and w.role not in roles_at(roles if roles is not None else self.roles_of(by), w.site):
+            raise CommandError(f"only whoever is {w.role} at {w.site} may answer this, and {by} isn't")
+        if not w.role and not setup:
+            raise CommandError(f"only whoever may change a setup may answer this, and {by} may not")
+
+    def agree(self, change_id: str, by: str, *, by_id: str | None = None, roles: list[str] | None = None,
+              setup: bool = False) -> WaitingChange:
+        """Want a change too. It is made once two people do."""
+        self._catch_up()
+        with self.db.transaction():
+            r = self.changes.get(change_id)
+            w = self.changes.shown(r)
+            self._may_answer(w, by, by_id, roles, setup)
+            agreed = loads(r["agreed"])
+            if any(_same(by, by_id, n, i) for n, i in [(r["by"], r["by_id"]), *((a["by"], a["by_id"]) for a in agreed)]):
+                raise CommandError("somebody else has to agree: you want this already")
+            if loads(r["was"]) != next((s["body"] for s in self.setups.rows() if s["site"] == w.site), None):
+                raise CommandError(f"{w.site}'s setup was changed since this was asked for, and this would undo that: ask again")
+            r = r | {"agreed": dumps([*agreed, {"by": by, "by_id": by_id}])}
+            w = self.changes.shown(r)
+            if w.needs:
+                self.changes.agree(r)
+            elif not self.changes.drop(w.id):
+                raise LookupError(f"no change {change_id!r} is waiting: it was answered meanwhile")
+            self._change_event("agreed", w, by)
+            if w.needs == 0:
+                only = loads(r["only_at"]) if r["only_at"] else None
+                if r["setup"] is None:
+                    self.take_down(w.site, w.by, only=only, agreed=w)
+                else:
+                    self.set_up(w.site, Setup.model_validate(loads(r["setup"])), w.by, only=only, agreed=w)
+        self._catch_up()
+        return w
+
+    def turn_down(self, change_id: str, by: str, why: str = "", *, by_id: str | None = None, roles: list[str] | None = None,
+                  setup: bool = False) -> WaitingChange:
+        """Say no to a change, with why. Whoever asked takes it back without one."""
+        with self.db.transaction():
+            r = self.changes.get(change_id)
+            w, own = self.changes.shown(r), _same(by, by_id, r["by"], r["by_id"])
+            if not own:
+                self._may_answer(w, by, by_id, roles, setup)
+                if not why.strip():
+                    raise CommandError("say why: whoever asked has to know")
+            if len(why) > LONG:
+                raise CommandError(f"why is at most {LONG} characters")
+            if not self.changes.drop(w.id):
+                raise LookupError(f"no change {change_id!r} is waiting: it was answered meanwhile")
+            self._change_event("withdrawn" if own else "turned_down", w, by, **({"answer": why.strip()} if why.strip() else {}))
+        return w
+
+    def lapse(self, at: datetime | None = None) -> None:
+        """Drop the changes that nobody answered in time."""
+        for r in self.changes.late(at or now()):
+            with self.db.transaction():
+                if self.changes.drop(r["id"]):
+                    self._change_event("lapsed", self.changes.shown(r), "helm")
 
     # -- storage ---------------------------------------------------------------------------------------------
     def _save(self, cmd: Command, *, new: bool = False) -> None:

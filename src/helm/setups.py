@@ -34,9 +34,12 @@ from pydantic import BaseModel, Field
 from .bus import Bus
 from .config import Config, Route
 from .db import Database, dumps, iso, loads, now
+from .models import ActorKind
 from .policy import Match, Policies, Policy, roles_at
 from .reach import SiteFinder
+from .second_person import SecondPersonConfig
 from .settings import Model
+from .signin import May
 
 NAMESPACE = re.compile(r"[a-z][a-z0-9_-]*")  # as Lattice names them; it is part of an address
 
@@ -77,6 +80,7 @@ class Setup(Model):
     policies: list[Policy] = Field(default_factory=list)
     routes: list[Route] = Field(default_factory=list)
     roles: dict[str, list[str]] = Field(default_factory=dict)
+    second_person: SecondPersonConfig | None = Field(None, description="The policies it takes two people to loosen there")
 
     def stored(self) -> dict[str, Any]:
         """As it was sent, without the defaults a later release may change."""
@@ -190,6 +194,10 @@ def warnings(cfg: Config, setup: Setup, site: str, placed: bool) -> list[str]:
     out = []
     if not placed and site != cfg.site:
         out = [f"this node has no lattice to ask what is at {site}, so it refuses every command there"]
+    two = setup.second_person
+    if two and two.policies and not two.role and not any(
+            May.SETUP in (c.may or ()) and c.kind is ActorKind.PERSON for c in cfg.http.callers):
+        out.append("no person may change a setup here, so nobody can agree to loosen a policy: name a role under second_person")
     if cfg.sign_in:  # then people's own groups give them roles this node can't list
         return out
     held = {r for roles in cfg.roles.values() for r in roles_at(roles, site)}

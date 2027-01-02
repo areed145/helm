@@ -14,8 +14,8 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import RedirectResponse
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field, model_validator
 
 from . import __version__
@@ -26,6 +26,7 @@ from .db import Database
 from .measures import MOST_DAYS
 from .models import Command, CommandState, Hold
 from .node import make_bus, mount_basics
+from .second_person import LONG, Asked, WaitingChange
 from .service import CommandError, HelmService
 from .setups import NotTheirs, Setup, SetupError, Stored
 from .sight import Sight
@@ -91,6 +92,14 @@ class LiftIn(BaseModel):
     by: str | None = Field(None, description="Needed unless the token says who is asking")
 
 
+class AnswerIn(BaseModel):
+    by: str | None = Field(None, description="Needed unless the token says who is asking")
+    why: str = Field("", max_length=LONG, description="Needed to turn down what somebody else asked for")
+
+
+Why = Annotated[str, Query(max_length=LONG, description="For what takes two people: why, for whoever agrees")]
+
+
 def build_service(cfg: Config) -> HelmService:
     return HelmService(cfg, Database(cfg.store), make_bus(cfg))
 
@@ -152,6 +161,12 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
     app = FastAPI(title="Helm", version=__version__, lifespan=lifespan,
                   description="Control: approval-gated commands to equipment, with interlocks, limits and an audit log.")
     app.state.service = svc
+
+    @app.exception_handler(Asked)
+    async def asked(_: Request, e: Asked) -> JSONResponse:
+        """It takes two people, so nothing was changed yet: 202, with what waits."""
+        return JSONResponse({"asked": True, "waiting": e.waiting.model_dump(mode="json"), "says": str(e)}, 202)
+
     app.state.door = Door(cfg.http.token, cfg.http.callers, cfg.sign_in, svc.roles_of, transport)
     mount_basics(app, svc.health)
     if not _serve_terminal(app, cfg):
@@ -195,11 +210,13 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
         return found(lambda: svc.setup(site)).model_dump(mode="json", exclude_unset=True)
 
     @app.put("/api/setups/{site}", summary="Set a site up")
-    async def set_up(who: Installer, site: str, body: Setup, by: str | None = None, dry_run: bool = False) -> dict[str, Any]:
+    async def set_up(who: Installer, site: str, body: Setup, by: str | None = None, dry_run: bool = False,
+                     why: Why = "") -> dict[str, Any]:
         """The site's policies, routes and roles, in place of the ones it had, without a restart. They come after what
-        is here already, so they can't loosen it. The same setup again changes nothing; ``dry_run`` only checks it."""
+        is here already, so they can't loosen it. The same setup again changes nothing; ``dry_run`` only checks it.
+        202 when it loosens a policy that takes two people: then it waits for the second, and the old one holds."""
         try:
-            plan = svc.set_up(site, body, who.named(by, "by"), dry_run=dry_run, only=who.exercises)
+            plan = svc.set_up(site, body, who.named(by, "by"), dry_run=dry_run, only=who.exercises, why=why, by_id=who.id)
             return plan.model_dump(mode="json") | {"warnings": plan.warnings + await svc.unplaced(site, body)}
         except NotTheirs as e:
             raise HTTPException(403, str(e)) from e
@@ -212,12 +229,47 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
             raise HTTPException(422, str(e)) from e
 
     @app.delete("/api/setups/{site}", summary="Take a site's setup away")
-    async def take_down(who: Installer, site: str, by: str | None = None) -> dict[str, Any]:
+    async def take_down(who: Installer, site: str, by: str | None = None, why: Why = "") -> dict[str, Any]:
         name = who.named(by, "by")
         try:
-            return found(lambda: svc.take_down(site, name, only=who.exercises)).model_dump(mode="json", exclude_unset=True)
+            gone = found(lambda: svc.take_down(site, name, only=who.exercises, why=why, by_id=who.id))
+            return gone.model_dump(mode="json", exclude_unset=True)
         except NotTheirs as e:
             raise HTTPException(403, str(e)) from e
+        except CommandError as e:
+            raise HTTPException(409, str(e)) from e
+
+    @app.get("/waiting-changes", summary="What one person asked for and a second has to agree to")
+    async def waiting_changes(who: Reader) -> list[dict[str, Any]]:
+        """A setup that loosens a policy the site lists under `second_person`. The oldest first."""
+        sight = Sight(svc, who.exercises)
+        return [w.model_dump(mode="json") for w in svc.waiting_changes() if sight.of(w.site)]
+
+    def answer(fn: Callable[[], WaitingChange]) -> WaitingChange:
+        try:
+            return fn()
+        except LookupError as e:
+            raise HTTPException(404, str(e)) from e
+        except NotTheirs as e:
+            raise HTTPException(403, str(e)) from e
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from e
+
+    @app.post("/waiting-changes/{change_id}/agree", summary="Want it too. It is made once two people do")
+    async def agree(who: Decider, change_id: str, body: AnswerIn) -> dict[str, Any]:
+        """For whoever holds the list's `role`, or may change a setup when it names none. 409 for whoever asked, for an agent
+        or a service, and when it can't be done any more."""
+        by, setup = who.named(body.by, "by"), May.SETUP in who.may
+        w = answer(lambda: svc.agree(change_id, by, by_id=who.id, roles=who.roles, setup=setup))
+        return {"made": w.needs == 0, "waiting": w.model_dump(mode="json")}
+
+    @app.post("/waiting-changes/{change_id}/turn-down", summary="Say no to it, with why, or take back your own")
+    async def turn_down(who: Reader, change_id: str, body: AnswerIn) -> dict[str, Any]:
+        if not who.may:
+            raise HTTPException(403, "this token may only read")
+        by, setup = who.named(body.by, "by"), May.SETUP in who.may
+        w = answer(lambda: svc.turn_down(change_id, by, body.why, by_id=who.id, roles=who.roles, setup=setup))
+        return w.model_dump(mode="json")
 
     @app.get("/api/catalog", summary="The actions each interface has")
     async def catalog(who: Reader, target: str | None = Query(None, min_length=1), by: str | None = None) -> list[dict[str, Any]]:

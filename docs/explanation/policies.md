@@ -118,6 +118,32 @@ applies to what the adapter expects too. Without it the value has to be exact. `
 fixed `value`; that param has to be `required` under `limits`. When the reading was near enough before the command, a small change
 proves nothing, so the command is confirmed only at the end of `within`, with `it was already so`.
 
+## A second person
+
+A policy is what stands between a request and the equipment, so the quickest way around it is to change it. A site can list the
+policies that one person can't loosen, in the node's file or in [its setup](../how-to/set-up-a-site.md):
+
+```yaml
+second_person:
+  policies: [shut-in, "gas-*"]   # by name, with wildcards
+  role: supervisor               # who agrees (default: whoever may change a setup)
+```
+
+Nothing is listed unless a site says so. Then `PUT` or `DELETE /api/setups/{site}` answers `202` with what waits when it would:
+
+- loosen a listed policy: fewer approvals, other approvers, wider limits, an interlock gone or changed, other commands, and so on
+- leave a listed policy out, or put another before it that could decide instead
+- give somebody a role that approves under a listed policy, or that agrees here
+- take a policy off the list, name another `role`, or call a real site an exercise
+
+Until somebody else agrees, the old setup holds whole. What only makes a policy stricter is done at once. Two *people* have to want it, so when a
+service sends the setup, two people agree. `GET /waiting-changes` lists what waits. Without a yes it lapses after 24 hours. When the setup
+was changed meanwhile, it has to be asked again. What was agreed is for good, and the audit log has who asked, who agreed and why.
+
+Name a `role` that people hold: with sign-in, no person may change a setup, so without one nobody could agree. The list in the node's
+file counts at every real site, and its own policies are changed only there. Whoever can edit that file or the database isn't stopped.
+This never replaces a site's own management of change.
+
 ## Rate limits
 
 `max_per_hour` counts commands with the same target and action that ran in the last hour. It goes by when each one

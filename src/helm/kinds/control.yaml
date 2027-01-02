@@ -55,7 +55,23 @@ kinds:
   - kind: control.setup.changed
     description: What a site adds to Helm (its policies, routes and roles) was sent or changed, by name
     versions:
-      1: &setup {type: object, required: [site, by], properties: {site: {type: string}, by: {type: string}, policies: {type: array, items: {type: string}}, routes: {type: array, items: {type: string}}, people: {type: array, items: {type: string}}}}
+      1: &setup {type: object, required: [site, by], properties: {site: {type: string}, by: {type: string}, policies: {type: array, items: {type: string}}, routes: {type: array, items: {type: string}}, people: {type: array, items: {type: string}}, agreed_by: {type: array, items: {type: string}, description: Who agreed when it takes two people}, why: {type: string}}}
   - kind: control.setup.removed
     description: What a site added to Helm was taken away
     versions: {1: *setup}
+  - kind: control.setup_change.asked
+    description: Somebody asked to loosen a policy that takes two people, so it waits (needs) for a second person
+    versions:
+      1: &change {type: object, required: [change_id, title, site, by, asked_by, needs], properties: {change_id: {type: string}, title: {type: string}, site: {type: string}, by: {type: string}, asked_by: {type: string}, why: {type: string}, lapses: {type: string}, needs: {type: integer}, role: {type: string, description: Who may agree}, agreed_by: {type: array, items: {type: string}}, answer: {type: string}}}
+  - kind: control.setup_change.agreed
+    description: Somebody else wants it too. With needs 0 it was made
+    versions: {1: *change}
+  - kind: control.setup_change.turned_down
+    description: Somebody said no, and why (answer). The old setup holds
+    versions: {1: *change}
+  - kind: control.setup_change.withdrawn
+    description: Whoever asked took it back
+    versions: {1: *change}
+  - kind: control.setup_change.lapsed
+    description: Nobody agreed within a day, so it was dropped
+    versions: {1: *change}
