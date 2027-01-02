@@ -112,6 +112,7 @@ nav:
           - 3. A site's rules are its own: explanation/decisions/0003-a-sites-rules-are-its-own.md
           - 4. A hold for work on equipment: explanation/decisions/0004-hold-for-work.md
           - 5. Actions by interface: explanation/decisions/0005-actions-by-interface.md
+          - 6. Starting equipment again: explanation/decisions/0006-starting-equipment-again.md
   - Project:
       - project/index.md
       - Plan: project/plan.md

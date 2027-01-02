@@ -14,7 +14,7 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field, model_validator
 
@@ -46,6 +46,7 @@ class CommandIn(BaseModel):
     causation: str | None = None
     key: str | None = Field(None, min_length=1, max_length=200, description="Asking again with the same key gives the command "
                                                                             "already asked for with it, and makes no other")
+    checked: list[str] = Field(default_factory=list, max_length=50, description="For a restart: the checks you made, by id")
     exercise: bool = Field(False, description="Asked for in an exercise, so refused unless the target is part of one")
 
 
@@ -59,6 +60,10 @@ class PreviewIn(BaseModel):
 class DecisionIn(BaseModel):
     by: str | None = Field(None, description="Needed unless the token says who is asking")
     note: str = ""
+
+
+class ApproveIn(DecisionIn):
+    checked: list[str] = Field(default_factory=list, max_length=50, description="For a restart: the checks you made, by id")
 
 
 class ReassignIn(BaseModel):
@@ -297,7 +302,7 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
         await Sight(svc, only).about(who.name if only is who.exercises else "this command", body.target)
         return await call(lambda: svc.request(body.target, body.action, body.params, requested_by=by, requested_by_id=who.id,
                                               reason=body.reason, case_id=body.case_id, correlation=body.correlation,
-                                              causation=body.causation, key=body.key))
+                                              causation=body.causation, key=body.key, checked=body.checked))
 
     @app.get("/commands")
     async def commands(who: Reader, state: CommandState | None = None, target: str | None = None,
@@ -331,9 +336,10 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
         return cmd | stands | {"audit": svc.audit.entries(command_id)}
 
     @app.post("/commands/{command_id}/approve")
-    async def approve(who: Decider, command_id: str, body: DecisionIn) -> dict[str, Any]:
+    async def approve(who: Decider, command_id: str, body: ApproveIn) -> dict[str, Any]:
+        """Say yes. A command with ``restart`` takes everyone's own ``checked``."""
         by = who.named(body.by, "by")
-        return await call(lambda: svc.approve(command_id, by, body.note, roles=who.roles, by_id=who.id))
+        return await call(lambda: svc.approve(command_id, by, body.note, roles=who.roles, by_id=who.id, checked=body.checked))
 
     @app.post("/commands/{command_id}/reject")
     async def reject(who: Decider, command_id: str, body: DecisionIn) -> dict[str, Any]:
@@ -375,11 +381,13 @@ def create_app(cfg: Config, service: HelmService | None = None, *, start: bool =
                                            for_work=body.for_work, reason=body.reason, by_id=who.id))
 
     @app.post("/holds/{hold_id}/lift")
-    async def lift(who: Decider, hold_id: str, body: LiftIn) -> dict[str, Any]:
+    async def lift(who: Decider, hold_id: str, body: LiftIn, response: Response) -> dict[str, Any]:
         """End a hold. It takes a reason, and someone who may approve what it stops. One for work is lifted by whoever placed
-        it, or by someone else with ``override``."""
+        it, or by someone else with ``override``. Where that takes two people, the first gets ``202`` and the hold stays on."""
         by = who.named(body.by, "by")
-        return await call(lambda: svc.lift(hold_id, by, body.reason, override=body.override, roles=who.roles, by_id=who.id))
+        out = await call(lambda: svc.lift(hold_id, by, body.reason, override=body.override, roles=who.roles, by_id=who.id))
+        response.status_code = 200 if out["lifted_at"] else 202
+        return out
 
     @app.get("/audit")
     async def audit(who: Reader, command: str | None = None, project: Project = None,

@@ -5,7 +5,7 @@ kinds:
   - kind: control.command.requested
     description: Someone asked for a command
     versions:
-      1: {type: object, required: [command_id, target, action, state], properties: {command_id: {type: string}, target: {type: string}, action: {type: string}, state: {type: string}, site: {type: string, description: Where the target is, when Helm knows}, call: {type: string, description: For an action from the catalog, the adapter's action that carries it out}, requested_by: {type: string, description: Who asked}, own_approval: {type: boolean, description: "Whether their own approval counts, if they have the role"}}}
+      1: {type: object, required: [command_id, target, action, state], properties: {command_id: {type: string}, target: {type: string}, action: {type: string}, state: {type: string}, site: {type: string, description: Where the target is, when Helm knows}, call: {type: string, description: For an action from the catalog, the adapter's action that carries it out}, requested_by: {type: string, description: Who asked}, own_approval: {type: boolean, description: "Whether their own approval counts, if they have the role"}, restart: {type: string, description: "Why this starts equipment again and isn't an ordinary start; left out for any other command"}, people: {type: integer, description: How many people besides whoever asked have to approve a restart}}}
   - kind: control.command.blocked
     description: Policy, a limit or an interlock refused a command
     versions:
@@ -50,6 +50,10 @@ kinds:
     versions: {1: *hold}
   - kind: control.hold.overridden
     description: Someone else lifted a hold a person placed for their work on equipment. That person (placed_by) has to be told
+    versions:
+      1: {type: object, required: [hold_id, target, by, reason, placed_by], properties: {hold_id: {type: string}, target: {type: string}, for_work: {type: boolean}, by: {type: string}, reason: {type: string}, placed_by: {type: string}, asked_by: {type: string, description: "Who wanted it first, where it takes two people"}}}
+  - kind: control.hold.override_asked
+    description: Someone wants to lift a hold another person (placed_by) placed for their work, and it takes a second one. The hold is still on
     versions:
       1: {type: object, required: [hold_id, target, by, reason, placed_by], properties: {hold_id: {type: string}, target: {type: string}, for_work: {type: boolean}, by: {type: string}, reason: {type: string}, placed_by: {type: string}}}
   - kind: control.setup.changed

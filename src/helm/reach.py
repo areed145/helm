@@ -30,6 +30,7 @@ from pydantic import field_validator
 
 from .adapters import NotKnown
 from .bus import Bus
+from .db import iso, now
 from .models import Command
 from .settings import Model, env
 
@@ -109,7 +110,12 @@ class SiteFinder(Protocol):
         """The target and everything it is part of."""
         ...
 
+    async def feeding(self, things: set[str], relations: list[str]) -> set[str]:
+        """What feeds any of ``things``, and what feeds that, along relations that point from a thing to what feeds it."""
+        ...
 
+
+MOST_FED = 200  # how many things are followed to what feeds them; with more, nobody can say
 MOST_PATHS = 20  # how many ways up Lattice gives; with that many, there can be more
 
 
@@ -193,6 +199,28 @@ class LatticeSites:
         if len(paths) >= MOST_PATHS:
             raise NotKnown(f"{target} is part of too many things to follow them all")
         return {str(step["id"]) for path in paths for step in path}
+
+    async def feeding(self, things: set[str], relations: list[str]) -> set[str]:
+        out: set[str] = set()
+        seen, front = set(things), sorted(things)
+        async with self._http() as http:
+            ns, base = await self._in(http, front[0])
+
+            async def step(entity: str) -> set[str]:
+                r = await http.get(f"{base}/entities/{quote(entity, safe='')}/neighbors",
+                                   params={"type": ",".join(relations), "direction": "out", "at": iso(now())})
+                r.raise_for_status()
+                body = r.json()
+                return {str(e["id"]) for e in body["entities"]} - {str(body["root"])}
+
+            while front:
+                if len(seen) > MOST_FED:
+                    raise NotKnown(f"too many things in {ns} feed it to follow them all")
+                found = set().union(*await asyncio.gather(*(step(e) for e in front)))
+                out |= found
+                front = sorted(found - seen)
+                seen |= found
+        return out
 
     async def site_of(self, target: str, sites: list[str]) -> str | None:
         async with self._http() as http:

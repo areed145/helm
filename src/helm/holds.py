@@ -5,6 +5,8 @@ hold never decides a command. A waiting command keeps waiting, and its approval 
 
 A hold for work on equipment is stricter at both ends (relay#345). It is on what is part of the target too, and it is
 lifted by the person who placed it. Anyone else has to say that they override it, and an event tells whose it was.
+Where a policy says what a ``restart`` takes, it takes two others to override one, and the hold stops a start of what the
+equipment is part of and of what feeds it (areed145/relay#866).
 """
 
 from __future__ import annotations
@@ -82,6 +84,16 @@ class HoldStore:
             "INSERT INTO helm_holds (id, command_id, body, placed) VALUES (?, ?, ?, ?)",
             (hold.id, hold.command_id, dumps(hold.model_dump(mode="json")), iso(hold.at)),
         )
+
+    def keep(self, hold: Hold) -> bool:
+        """Write down what changed about a hold that is still on. False when it was lifted meanwhile."""
+        return bool(self.db.execute("UPDATE helm_holds SET body = ? WHERE id = ? AND lifted IS NULL",
+                                    (dumps(hold.model_dump(mode="json")), hold.id)))
+
+    def since(self, at: str) -> list[Hold]:
+        """The holds on an entity or a site that are on now, or were at some time after ``at``."""
+        rows = self.db.query("SELECT body FROM helm_holds WHERE command_id IS NULL AND (lifted IS NULL OR lifted >= ?)", (at,))
+        return [Hold.model_validate(loads(r["body"])) for r in rows]
 
     def lift(self, hold: Hold) -> bool:
         """False when someone else lifted it first."""

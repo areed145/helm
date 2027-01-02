@@ -9,6 +9,7 @@ labeled `helm`. The [Ops OS roadmap](https://areed145.github.io/relay/ops-os/roa
 |---|---|
 | Commands, states, approvals with roles, reject, cancel, expiry | Built, tested |
 | [Holds](../explanation/commands.md#holds) on a command, an entity or a site | Built, tested |
+| [Starting equipment again](../explanation/commands.md#starting-equipment-again): a second person, checks, and holds for work that cover what feeds it ([relay#866](https://github.com/areed145/relay/issues/866)) | Built, tested; on only where a policy has a `restart` |
 | Policies: first match, refuse by default, limits, `window`, `lockout` and `site_reachable` interlocks, rate limits | Built, tested |
 | Dry runs (preview) | Built, tested |
 | [The catalog](../explanation/catalog.md): actions by interface | Built, tested against a pretend house |

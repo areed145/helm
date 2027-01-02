@@ -26,7 +26,7 @@ from relay import new_id
 
 from .db import Database, dumps, iso, loads, now
 from .models import ActorKind
-from .policy import Limit, Policy
+from .policy import Limit, Policy, Restart
 from .settings import Model, parse_duration
 
 WAITS = timedelta(hours=24)  # a change that nobody answered for this long lapses
@@ -100,12 +100,23 @@ def _limit(name: str, had: Limit | None, new: Limit) -> str | None:
     return f"allows more of {name}" if low or high or more or had.required and not new.required else None
 
 
+def _restart(had: Restart | None, new: Restart | None) -> list[str]:
+    if had is None:
+        return []
+    if new is None:
+        return ["doesn't take a second person to start it again"]
+    out = [f"doesn't ask for the check {k!r}" for k in had.checks if k not in new.checks]
+    out += [f"words the check {k!r} another way" for k, v in had.checks.items() if k in new.checks and new.checks[k] != v]
+    out += [f"takes a start after {a} for an ordinary one" for a in new.ordinary_after if a not in had.ordinary_after]
+    return out + [f"starts what feeds equipment ({r}) while someone works on it" for r in had.fed_by if r not in new.fed_by]
+
+
 def weaker(had: Policy, new: Policy) -> list[str]:
     """How a policy is looser than it was, each in a few words. Empty when it is as it was, or only stricter."""
     out = ["is for other commands"] if had.match != new.match else []
     if new.approvals < had.approvals:
         out.append(f"takes {new.approvals} approvals, not {had.approvals}")
-    if had.approvals and had.approvers and (not new.approvers or set(new.approvers) - set(had.approvers)):
+    if (had.approvals or had.restart) and had.approvers and (not new.approvers or set(new.approvers) - set(had.approvers)):
         out.append("is approved by others")
     if more := set(new.own_approval) - set(had.own_approval):
         out.append(f"lets people approve their own for {', '.join(sorted(more))}")
@@ -117,6 +128,7 @@ def weaker(had: Policy, new: Policy) -> list[str]:
         out.append("may run more often")
     if parse_duration(new.expires) > parse_duration(had.expires):
         out.append("waits longer for its approval")
+    out += _restart(had.restart, new.restart)
     if had.confirm != new.confirm:
         out.append("is confirmed another way")
     return out
@@ -148,7 +160,7 @@ def loosens(had: dict[str, Any] | None, new: dict[str, Any] | None, site: str, f
     before, after = ([Policy.model_validate(p) for p in x.get("policies") or []] for x in (had, new))
     is_now = {p.name: p for p in after}
     approve: set[str] = {x.role for x in lists if x.role}
-    approve |= {r for p in files if file and file.has(p.name) and p.approvals for r in p.approvers}
+    approve |= {r for p in files if file and file.has(p.name) and (p.approvals or p.restart) for r in p.approvers}
     for i, p in enumerate(before):
         if not any(x.has(p.name) for x in lists):
             continue
@@ -158,7 +170,7 @@ def loosens(had: dict[str, Any] | None, new: dict[str, Any] | None, site: str, f
         out += [f"{p.name!r} {x}" for x in weaker(p, q)]
         first = [(x.name, x.match) for x in before[:i]]
         out += [f"{x.name!r} decides before {p.name!r}" for x in after[: after.index(q)] if (x.name, x.match) not in first]
-        approve |= set(q.approvers) if q.approvals else set()
+        approve |= set(q.approvers) if q.approvals or q.restart else set()
 
     def plain(held: Iterable[str]) -> set[str]:  # owner@pad is owner at pad, which is all that a role in its setup is
         return {r.removesuffix(f"@{site}") for r in held}

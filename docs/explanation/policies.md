@@ -131,7 +131,7 @@ second_person:
 
 Nothing is listed unless a site says so. Then `PUT` or `DELETE /api/setups/{site}` answers `202` with what waits when it would:
 
-- loosen a listed policy: fewer approvals, other approvers, wider limits, an interlock gone or changed, other commands, and so on
+- loosen a listed policy: fewer approvals, other approvers, wider limits, an interlock gone or changed, less of a `restart`, other commands, and so on
 - leave a listed policy out, or put another before it that could decide instead
 - give somebody a role that approves under a listed policy, or that agrees here
 - take a policy off the list, name another `role`, or call a real site an exercise
@@ -145,6 +145,31 @@ Name a `role` that people hold: with sign-in, no person may change a setup, so w
 person's own token with `may: [decide, setup]`. The list in the node's file counts at every real site, its `role` comes before a
 site's, and its own policies are changed only there. No other site can take the place of one that has such a list. Whoever can edit that file or the database isn't stopped.
 This never replaces a site's own management of change.
+
+## Starting it again
+
+`restart` is for policies that start or energize equipment. It says what [starting it again](commands.md#starting-equipment-again) takes,
+after anything but an ordinary stop:
+
+```yaml
+- name: compressors
+  match: {action: compressor.start}
+  approvers: [control-room, foreman]
+  restart:
+    checks:                              # what everyone has to have checked; these two are the default
+      clear: Everybody is clear of it
+      cause: Why it stopped is known and dealt with
+    ordinary_after: [compressor.stop]    # right after one of these, it is an ordinary start
+    fed_by: [powered_by]                 # relations in Lattice from a thing to what feeds it
+```
+
+Nothing of it holds for a policy without `restart`. `restart: {}` takes the default checks, and takes every start for one that starts it again.
+
+- **Match only what starts.** A stop under the same policy would take two people as well, so give it a policy of its own.
+- **`ordinary_after`** lists actions with wildcards, as in `match`.
+- **`fed_by`** reads from the thing to its feeder: a well is `powered_by` its pad. Helm follows each relation on to what feeds the feeder.
+  It covers only what Lattice says, and a thing with a hand valve that closes it off is better left out.
+- `approvals` above 1 still holds, and `expires` and the limits hold as ever.
 
 ## Rate limits
 

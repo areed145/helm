@@ -18,7 +18,7 @@ was needed, else the last `approved`. `succeeded` and `failed` name `started`, `
 
 | Kind | When |
 |---|---|
-| `control.command.requested` | Someone asked: `requested_by`, and `own_approval`, whether their own approval counts if they have the role |
+| `control.command.requested` | Someone asked: `requested_by`, and `own_approval`, whether their own approval counts if they have the role. One that [starts equipment again](../explanation/commands.md#starting-equipment-again) has `restart`, why it isn't an ordinary start, and how many `people` have to approve |
 | `control.command.blocked` | Policy, a limit, an interlock or the rate limit refused it |
 | `control.command.approved` | One approval was added |
 | `control.command.rejected`, `.cancelled`, `.expired` | It ended without running |
@@ -29,7 +29,8 @@ was needed, else the last `approved`. `succeeded` and `failed` name `started`, `
 | `control.command.unconfirmed` | Nothing showed that in time: `expected`, `saw`, `why`. Worth a case |
 | `control.hold.placed` | A person stopped one waiting command (`command_id`), an entity (`target`) or a `site`. `by` and `reason` say who and why, and `for_work` that they work on it |
 | `control.hold.lifted` | An approver ended that hold, with the `reason`, or whoever placed one for work did. Nothing runs because of it |
-| `control.hold.overridden` | Someone else (`by`) ended a hold that `placed_by` had on equipment for their work. They have to be told |
+| `control.hold.overridden` | Someone else (`by`) ended a hold that `placed_by` had on equipment for their work. They have to be told. `asked_by` is who wanted it first, where it takes two people |
+| `control.hold.override_asked` | Someone (`by`) wants to end the hold that `placed_by` has for their work, and it takes one more person. The hold is still on |
 | `control.setup.changed`, `.removed` | What a [site adds](../how-to/set-up-a-site.md) to this node was changed or taken away: the `site`, who did it (`by`), and its policies, routes and people by name. `agreed_by` and `why` when it took two people |
 | `control.setup_change.asked`, `.agreed`, `.turned_down`, `.withdrawn`, `.lapsed` | A setup that loosens a policy which [takes two people](../explanation/policies.md#a-second-person): its `title`, `site`, who asked (`asked_by`), `why`, and how many more people it `needs`. Agreed with `needs` 0, it was made |
 
