@@ -128,14 +128,15 @@ PLACES = ("namespace", "place", "hierarchy")  # what says which targets are at a
 def loosens(had: dict[str, Any] | None, new: dict[str, Any] | None, site: str, file: SecondPersonConfig | None = None,
             files: Sequence[Policy] = ()) -> list[str]:
     """What a site's setup, as it is stored, would loosen of what the one before it listed, or the node's ``file`` does, whose
-    own policies are ``files``. ``file`` is None for a site that isn't real."""
+    own policies are ``files``. ``file`` is None for a site that isn't real, and doesn't become so."""
     here, had, new = had is not None, had or {}, new or {}
     own = SecondPersonConfig.model_validate(had.get("second_person") or {})
     lists = [x for x in (own, file) if x and x.policies]
     if not lists or not here and new.get("exercise"):  # a new exercise has people of its own, and nothing real
         return []
     out = ["all of it is an exercise"] if new.get("exercise") and not had.get("exercise") else []
-    if here and new:
+    # before its first setup, only the file's own policies for that very site can be got around so
+    if new and (here or any(file and file.has(p.name) and p.match.site == site for p in files)):
         out += [f"it is somewhere else in Lattice ({k})" for k in PLACES if had.get(k) != new.get(k)]
     if own.policies:
         said = SecondPersonConfig.model_validate(new.get("second_person") or {})
@@ -159,7 +160,8 @@ def loosens(had: dict[str, Any] | None, new: dict[str, Any] | None, site: str, f
     def plain(held: Iterable[str]) -> set[str]:  # owner@pad is owner at pad, which is all that a role in its setup is
         return {r.removesuffix(f"@{site}") for r in held}
 
-    roles = had.get("roles") or {}
+    made_up = had.get("exercise") and not new.get("exercise")  # roles of an exercise count for nothing real
+    roles = {} if made_up else had.get("roles") or {}
     for person, held in (new.get("roles") or {}).items():
         if got := sorted(plain(held) & plain(approve) - plain(roles.get(person) or [])):
             out.append(f"{person} gets the role {', '.join(got)}")

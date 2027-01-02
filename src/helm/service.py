@@ -275,7 +275,7 @@ class HelmService:
             body, had = loads(dumps(setup.stored())), next((r["body"] for r in rows if r["site"] == site), None)
             changed = body != had
             self._stands_in(site, body, had, rows)
-            does = loosens(had, body, site, self._file_lists(site), self.file.policies) if changed else []
+            does = loosens(had, body, site, self._file_lists(site, body), self.file.policies) if changed else []
             plan = Plan(site=site, changed=changed, names=setup.names(),
                         warnings=warnings(run.cfg, setup, site, self.finder is not None))
             if dry_run:
@@ -330,9 +330,10 @@ class HelmService:
         self.outbox.record(f"setup.{what}", f"setup:{site}", {"site": site, "by": by, **setup.names(), **two}, actor=by)
 
     # -- a second person ---------------------------------------------------------------------------------------
-    def _file_lists(self, site: str) -> SecondPersonConfig | None:
-        """What the node's file lists, which counts at every site that isn't an exercise now."""
-        return self.file.second_person if site not in self.exercises() else None
+    def _file_lists(self, site: str, body: dict[str, Any] | None = None) -> SecondPersonConfig | None:
+        """What the node's file lists, which counts at every site but an exercise that doesn't become real by ``body``."""
+        real = site not in self.exercises() or body is not None and not body.get("exercise")
+        return self.file.second_person if real else None
 
     def _stands_in(self, site: str, body: dict[str, Any], had: dict[str, Any] | None, rows: list[dict[str, Any]]) -> None:
         """Refuse a setup that says it is the place of another site, whose targets would then go by its rules instead of those
@@ -371,8 +372,8 @@ class HelmService:
         if old:  # something else instead
             self._change_event("withdrawn", self.changes.shown(old), by)
         # the file's comes first, so that no setup says who agrees to what the file lists
-        lists = [self._file_lists(site), SecondPersonConfig.model_validate((had or {}).get("second_person") or {})]
-        role = next((x.role for x in lists if x and x.policies), None)
+        lists = [self._file_lists(site, body), SecondPersonConfig.model_validate((had or {}).get("second_person") or {})]
+        role = next((x.role for x in lists if x and x.policies and x.role), None)
         w = self.changes.shown(self.changes.add(site, body, had, does, by, by_id, said, role, only))
         self._change_event("asked", w, by)
         return w

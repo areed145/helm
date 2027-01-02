@@ -180,6 +180,24 @@ def test_nobody_hands_out_the_roles_of_the_nodes_file_or_says_who_agrees() -> No
     assert asked(svc, body | {"policies": [LIGHTS], "roles": {"kim": ["guest"]}}).role == "boss"
 
 
+def test_an_exercise_or_a_first_setup_is_no_way_around_the_nodes_file() -> None:
+    shut_in = GAS | {"name": "shut-in", "match": {"action": "valve.*", "site": "pad"}}
+    svc = node(bare(policies=[shut_in], second_person={"policies": ["shut-in"], "role": "boss"}))
+    toy = {"exercise": True, "namespace": "toy", "roles": {"kim": ["owner"]}}
+    put(svc, toy)
+    w = asked(svc, {"roles": {"kim": ["owner"]}})
+    assert "kim gets the role owner" in w.does and w.role == "boss"
+    svc.turn_down(w.id, "adam")
+    svc.take_down("pad", "adam")
+    assert "somewhere else" in asked(svc, {"place": "site=void"}).title
+    svc.set_up("zed", Setup.model_validate({"place": "site=zed9"}), "adam")
+
+
+def test_a_site_says_who_agrees_when_the_file_doesnt() -> None:
+    svc = ready(second_person={"policies": ["zzz"]})
+    assert asked(svc, with_gas(approvals=1)).role == "boss"
+
+
 def test_it_can_be_asked_again_after_another_change() -> None:
     svc = ready()
     old = asked(svc, with_gas(approvals=1))
