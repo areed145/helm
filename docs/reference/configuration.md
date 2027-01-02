@@ -32,6 +32,7 @@ routes:                                  # first match picks the adapter
   - {match: {action: "light.*"}, adapter: lake-ha}
 policies:                                # first match decides; see Policies
   - {name: lights, match: {action: "light.*"}}
+second_person: {policies: [locks], role: owners}   # the policies it takes two people to loosen; see Policies. Nothing, when left out
 lattice:                                 # asked which site a target is at, by the site_reachable interlock, and by a
                                          # homeassistant adapter with a site, which entity a target is.
                                          # Rules and roles for one site need it too, so a node with a site's setup does

@@ -19,10 +19,11 @@ if TYPE_CHECKING:
 log = logging.getLogger("helm.sight")
 
 ROUTES = {
-    "GET": {"/api/me", "/api/cards", "/api/setups/{site}", "/commands", "/commands/{command_id}", "/holds"},
+    "GET": {"/api/me", "/api/cards", "/api/setups/{site}", "/commands", "/commands/{command_id}", "/holds", "/waiting-changes"},
     "PUT": {"/api/setups/{site}"},
     "DELETE": {"/api/setups/{site}"},
     "POST": {"/commands/preview", "/commands", "/holds", "/holds/{hold_id}/lift",
+             "/waiting-changes/{change_id}/agree", "/waiting-changes/{change_id}/turn-down",
              *(f"/commands/{{command_id}}/{does}" for does in ("approve", "reject", "cancel", "reassign"))},
 }  # fmt: skip
 AT_ONCE = 500  # rows read at a time while looking for enough of theirs
@@ -55,6 +56,11 @@ class Sight:
             if len(found) >= limit or len(rows) < read:
                 return found[:limit]
             read *= 4
+
+    def change(self, change_id: str) -> None:
+        """``LookupError`` for a change that isn't theirs, as for one that isn't there."""
+        if not self.of(self.svc.changes.get(change_id)["site"]):
+            raise LookupError(f"no change {change_id!r}")
 
     def hold(self, hold_id: str) -> Hold:
         """The hold, or ``LookupError`` as for one that isn't there."""
@@ -90,6 +96,8 @@ def fence(request: Request, name: str | None, sight: Sight) -> None:
             sight.command(ids["command_id"])
         if "hold_id" in ids:
             sight.hold(ids["hold_id"])
+        if "change_id" in ids:
+            sight.change(ids["change_id"])
     except LookupError as e:
         raise HTTPException(404, str(e)) from e
     if request.method == "GET" and "site" in ids and not sight.of(ids["site"]):

@@ -10,6 +10,7 @@ from pydantic import Field, field_validator, model_validator
 from .catalog import CatalogInterface, check
 from .policy import Match, Policy
 from .reach import LatticeConfig
+from .second_person import SecondPersonConfig
 from .settings import HttpConfig, Model, NodeConfig, load
 from .signin import Caller, SignInConfig
 
@@ -37,6 +38,8 @@ class Config(NodeConfig):
     # the OpenID Connect provider people sign in with; without it, names in requests are taken as given
     sign_in: SignInConfig | None = None
     policies: list[Policy] = Field(default_factory=list)
+    # the policies it takes two people to loosen at a real site; nothing without it
+    second_person: SecondPersonConfig = Field(default_factory=SecondPersonConfig)
     adapters: dict[str, dict[str, Any]] = Field(default_factory=dict)
     routes: list[Route] = Field(default_factory=list)
     # person -> roles, for people who don't come through sign_in
