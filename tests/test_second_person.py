@@ -184,12 +184,17 @@ def test_an_exercise_or_a_first_setup_is_no_way_around_the_nodes_file() -> None:
     shut_in = GAS | {"name": "shut-in", "match": {"action": "valve.*", "site": "pad"}}
     svc = node(bare(policies=[shut_in], second_person={"policies": ["shut-in"], "role": "boss"}))
     toy = {"exercise": True, "namespace": "toy", "roles": {"kim": ["owner"]}}
-    put(svc, toy)
+    svc.setups.put("pad", Setup.model_validate(toy), "adam")  # from before the file had a list
     w = asked(svc, {"roles": {"kim": ["owner"]}})
     assert "kim gets the role owner" in w.does and w.role == "boss"
     svc.turn_down(w.id, "adam")
-    svc.take_down("pad", "adam")
+    svc.setups.remove("pad")
     assert "somewhere else" in asked(svc, {"place": "site=void"}).title
+    assert "an exercise" in asked(svc, toy).title
+    put(svc, {"place": "site=pad"})  # where it is anyway
+    svc.take_down("pad", "adam")
+    with pytest.raises(SetupError, match="take two people"):  # before pad has a setup too
+        svc.set_up("zed", Setup.model_validate({"place": "site=pad"}), "adam")
     svc.set_up("zed", Setup.model_validate({"place": "site=zed9"}), "adam")
 
 

@@ -16,7 +16,7 @@ Whoever can edit the node's file or its database isn't stopped, and this never r
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 from fnmatch import fnmatchcase
 from typing import Any
@@ -126,22 +126,25 @@ PLACES = ("namespace", "place", "hierarchy")  # what says which targets are at a
 
 
 def loosens(had: dict[str, Any] | None, new: dict[str, Any] | None, site: str, file: SecondPersonConfig | None = None,
-            files: Sequence[Policy] = ()) -> list[str]:
+            files: Sequence[Policy] = (), usual: Mapping[str, str] | None = None) -> list[str]:
     """What a site's setup, as it is stored, would loosen of what the one before it listed, or the node's ``file`` does, whose
-    own policies are ``files``. ``file`` is None for a site that isn't real, and doesn't become so."""
+    own policies are ``files``. ``file`` is None for a site that isn't real, and doesn't become so,
+    and ``usual`` has what the ``PLACES`` are when left out."""
     here, had, new = had is not None, had or {}, new or {}
     own = SecondPersonConfig.model_validate(had.get("second_person") or {})
     lists = [x for x in (own, file) if x and x.policies]
+    # the file's own policies for that very site can be got around before its first setup too
+    here = here or any(file and file.has(p.name) and p.match.site == site for p in files)
     if not lists or not here and new.get("exercise"):  # a new exercise has people of its own, and nothing real
         return []
     out = ["all of it is an exercise"] if new.get("exercise") and not had.get("exercise") else []
-    # before its first setup, only the file's own policies for that very site can be got around so
-    if new and (here or any(file and file.has(p.name) and p.match.site == site for p in files)):
-        out += [f"it is somewhere else in Lattice ({k})" for k in PLACES if had.get(k) != new.get(k)]
+    if here and new:
+        said = [{k: x.get(k) or (usual or {}).get(k) for k in PLACES} for x in (had, new)]
+        out += [f"it is somewhere else in Lattice ({k})" for k in PLACES if said[0][k] != said[1][k]]
     if own.policies:
-        said = SecondPersonConfig.model_validate(new.get("second_person") or {})
-        out += [f"{p!r} is off the list" for p in own.policies if p not in said.policies]
-        out += ["somebody else agrees"] if said.role != own.role else []
+        now_ = SecondPersonConfig.model_validate(new.get("second_person") or {})
+        out += [f"{p!r} is off the list" for p in own.policies if p not in now_.policies]
+        out += ["somebody else agrees"] if now_.role != own.role else []
     before, after = ([Policy.model_validate(p) for p in x.get("policies") or []] for x in (had, new))
     is_now = {p.name: p for p in after}
     approve: set[str] = {x.role for x in lists if x.role}

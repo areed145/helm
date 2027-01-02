@@ -275,7 +275,8 @@ class HelmService:
             body, had = loads(dumps(setup.stored())), next((r["body"] for r in rows if r["site"] == site), None)
             changed = body != had
             self._stands_in(site, body, had, rows)
-            does = loosens(had, body, site, self._file_lists(site, body), self.file.policies) if changed else []
+            lists = self._file_lists(site, body)
+            does = loosens(had, body, site, lists, self.file.policies, self._usual(site)) if changed else []
             plan = Plan(site=site, changed=changed, names=setup.names(),
                         warnings=warnings(run.cfg, setup, site, self.finder is not None))
             if dry_run:
@@ -335,15 +336,20 @@ class HelmService:
         real = site not in self.exercises() or body is not None and not body.get("exercise")
         return self.file.second_person if real else None
 
+    def _usual(self, site: str) -> dict[str, str]:
+        """Where a site is in Lattice when its setup doesn't say."""
+        return {"namespace": self.projects.own, "place": f"{self.file.lattice.scheme if self.file.lattice else 'site'}={site}"}
+
     def _stands_in(self, site: str, body: dict[str, Any], had: dict[str, Any] | None, rows: list[dict[str, Any]]) -> None:
         """Refuse a setup that says it is the place of another site, whose targets would then go by its rules instead of those
         that take two people there, or that says how that site is found."""
-        own, scheme = self.projects.own, self.file.lattice.scheme if self.file.lattice else "site"
 
         def at(name: str, b: dict[str, Any]) -> tuple[str, str]:
-            return b.get("namespace") or own, b.get("place") or f"{scheme}={name}"
+            usual = self._usual(name)
+            return b.get("namespace") or usual["namespace"], b.get("place") or usual["place"]
 
-        for r in rows:
+        listed = {p.match.site for p in self.file.policies if p.match.site and self.file.second_person.has(p.name)}
+        for r in [*rows, *({"site": s, "body": {}} for s in sorted(listed - {r["site"] for r in rows}))]:
             b = r["body"]
             lists = [b.get("second_person") or {}, self.file.second_person.model_dump() if not b.get("exercise") else {}]
             if r["site"] == site or not any(x.get("policies") for x in lists):
