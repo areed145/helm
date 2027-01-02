@@ -30,6 +30,7 @@ from pydantic import field_validator
 
 from .adapters import NotKnown
 from .bus import Bus
+from .db import iso, now
 from .models import Command
 from .settings import Model, env
 
@@ -109,7 +110,14 @@ class SiteFinder(Protocol):
         """The target and everything it is part of."""
         ...
 
+    async def feeding(self, thing: str, relations: list[str]) -> set[str]:
+        """What feeds a thing, anything in it or anything it is part of, what feeds that in turn, and what each of those is part
+        of, along relations that point from a thing to what feeds it."""
+        ...
 
+
+MOST_FED = 200  # how many things that feed another are followed; with more, nobody can say
+MOST_RELATIONS = 100_000
 MOST_PATHS = 20  # how many ways up Lattice gives; with that many, there can be more
 
 
@@ -138,10 +146,13 @@ class LatticeSites:
         async with self._http() as http:
             return (await self._in(http, target))[0]
 
+    def _up(self, ns: str) -> str | None:
+        """The hierarchy to go by in a namespace. Another project's ontology has its own, so the node's says nothing about it."""
+        return self.cfg.hierarchy if ns == self.projects.own else self.projects.hierarchies.get(ns)
+
     async def _paths(self, http: httpx.AsyncClient, ns: str, base: str, target: str) -> list[list[dict[str, Any]]]:
         """Every way up from a target, each from the top down to it."""
-        # another project's ontology has hierarchies of its own, so the node's says nothing about it
-        up = self.cfg.hierarchy if ns == self.projects.own else self.projects.hierarchies.get(ns)
+        up = self._up(ns)
         params = {"hierarchy": up} if up else {}
         r = await http.get(f"{base}/entities/{quote(target, safe='')}/path", params=params)
         if r.status_code == 404:
@@ -193,6 +204,55 @@ class LatticeSites:
         if len(paths) >= MOST_PATHS:
             raise NotKnown(f"{target} is part of too many things to follow them all")
         return {str(step["id"]) for path in paths for step in path}
+
+    async def _inside(self, http: httpx.AsyncClient, ns: str, base: str, thing: str) -> set[str]:
+        """Everything that is part of a thing, however deep."""
+        up = self._up(ns)
+        r = await http.get(f"{base}/entities/{quote(thing, safe='')}/tree",
+                           params={"depth": 12, "limit": 1000} | ({"hierarchy": up} if up else {}))
+        r.raise_for_status()
+        out, todo = set(), list(r.json()["roots"])
+        while todo:
+            node = todo.pop()
+            out.add(str(node["id"]))
+            if node.get("more"):
+                raise NotKnown(f"{thing} has too many things in it to follow them all")
+            todo += node.get("children") or []
+        return out
+
+    async def feeding(self, thing: str, relations: list[str]) -> set[str]:
+        async with self._http() as http:
+            ns, base = await self._in(http, thing)
+            r = await http.get(f"{base}/ontology")
+            r.raise_for_status()
+            if unknown := sorted(set(relations) - set(r.json().get("relations") or {})):  # a misspelled one would cover nothing
+                raise NotKnown(f"{ns} has no relation {', '.join(unknown)} in Lattice")
+            feeders: dict[str, set[str]] = {}
+            for kind in relations:
+                r = await http.get(f"{base}/relations", params={"type": kind, "at": iso(now()) or "", "limit": MOST_RELATIONS})
+                r.raise_for_status()
+                body = r.json()
+                if body["total"] > len(body["relations"]):
+                    raise NotKnown(f"{ns} has too many {kind} relations to follow them all")
+                for x in body["relations"]:
+                    feeders.setdefault(str(x["from_entity"]), set()).add(str(x["to_entity"]))
+
+            async def above(entity: str) -> set[str]:
+                paths = await self._paths(http, ns, base, entity)
+                if len(paths) >= MOST_PATHS:
+                    raise NotKnown(f"{entity} is part of too many things to follow them all")
+                return {str(step["id"]) for path in paths for step in path}
+
+            out: set[str] = set()
+            seen = front = await above(thing) | await self._inside(http, ns, base, thing)
+            while front:
+                found = {f for e in front for f in feeders.get(e, ())} - out
+                if len(out) + len(found) > MOST_FED:
+                    raise NotKnown(f"too many things feed {thing} to follow them all")
+                # what a feeder is part of feeds it too: starting the whole starts the part
+                found = found.union(*await asyncio.gather(*(above(f) for f in found)))
+                front, out, seen = found - seen, out | found, seen | found
+        return out
 
     async def site_of(self, target: str, sites: list[str]) -> str | None:
         async with self._http() as http:

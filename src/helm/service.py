@@ -12,7 +12,7 @@ import contextlib
 import logging
 import time
 import unicodedata
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from datetime import datetime, timedelta
 from fnmatch import fnmatchcase
 from typing import Any
@@ -29,8 +29,23 @@ from .confirm import same as same_value
 from .db import Database, dumps, iso, loads, now, parse_time
 from .holds import EVERYWHERE, Held, HoldStore, cause, new_hold, on
 from .measures import MOST_DAYS, Measures, measure
-from .models import ActorKind, Approval, Command, CommandState, Confirmation, ConfirmState, Expected, Hold, Offer, Owner, Param
-from .policy import Limit, Policies, Policy, first, narrow, roles_at
+from .models import (
+    ActorKind,
+    Approval,
+    Asking,
+    Check,
+    Command,
+    CommandState,
+    Confirmation,
+    ConfirmState,
+    Expected,
+    Hold,
+    Offer,
+    Owner,
+    Param,
+    Restarting,
+)
+from .policy import Limit, Policies, Policy, Restart, first, narrow, roles_at
 from .reach import LatticeNames, LatticeSites, Projects, SiteFinder
 from .second_person import LONG, Asked, ChangeStore, SecondPersonConfig, WaitingChange, loosens
 from .settings import TOKEN, parse_duration
@@ -39,6 +54,7 @@ from .setups import NotTheirs, Plan, Running, Setup, SetupError, SetupStore, Sto
 log = logging.getLogger("helm.service")
 BEAT = 10.0  # seconds between two signs that a Helm is still carrying out a command
 UNKNOWN = "Helm stopped while this command was running, so it isn't known whether the equipment acted: look before you ask again"
+OVERRIDE_WAITS = timedelta(hours=24)  # one person's wish to lift somebody else's hold counts this long
 LOST = 60.0  # without a sign for this long, the Helm that was is gone
 CHECKED_IN = 1.5  # seconds for all the checks of a command somebody only looks at: a screen waits 3 for the whole answer
 
@@ -594,6 +610,8 @@ class HelmService:
             about["site"] = cmd.site
         if event == "requested":  # so that nobody is paged to approve what they may not (#99)
             about |= {"requested_by": cmd.requested_by, "own_approval": cmd.own_approval}
+            if cmd.restart:
+                about |= {"restart": cmd.restart.because, "people": cmd.restart.people}
         return self.outbox.record(f"command.{event}", cmd.id, about | detail, entities=[cmd.target],
                                   correlation=cmd.correlation, actor=actor, eid=eid, causation=causation)
 
@@ -631,10 +649,90 @@ class HelmService:
                 expected = self._expected(policy, cmd.params, would)
             except AdapterError as e:
                 reasons.append(str(e))
-        return {"allowed": not reasons, "reasons": reasons, "policy": policy.name if policy else None,
-                "approvals_needed": policy.approvals if policy else None,
-                "own_approval": bool(policy and cmd.target in policy.own_approval), "adapter": cmd.adapter, "would": would,
-                "expected": expected.model_dump(mode="json") if expected else None}
+        return {"allowed": not reasons, "reasons": reasons} | await self._takes(policy, cmd) | {
+            "adapter": cmd.adapter, "would": would, "expected": expected.model_dump(mode="json") if expected else None}
+
+    async def _takes(self, policy: Policy | None, cmd: Command) -> dict[str, Any]:
+        """The approvals that a command would take, for a preview."""
+        restart = await self._restarting(policy, cmd)
+        return {"policy": policy.name if policy else None,
+                "approvals_needed": restart.people if restart else policy.approvals if policy else None,
+                "own_approval": bool(policy and not restart and cmd.target in policy.own_approval),
+                "restart": restart.model_dump(mode="json") if restart else None}
+
+    # -- starting equipment again ------------------------------------------------------------------------------
+    async def _restarting(self, policy: Policy | None, cmd: Command) -> Restarting | None:
+        """What it takes, when this starts equipment again after it stopped and its policy says what that takes."""
+        if policy is None or policy.restart is None or (because := await self._not_ordinary(policy.restart, cmd)) is None:
+            return None
+        # an agent or a service can't look whether anybody is at the equipment, so then it is two people who do
+        people = max(policy.approvals, 1 if ActorKind.of(cmd.requested_by) is ActorKind.PERSON else 2)
+        return Restarting(because=because, checks=[Check(id=k, says=v) for k, v in policy.restart.checks.items()], people=people)
+
+    async def _not_ordinary(self, how: Restart, cmd: Command) -> str | None:
+        """Why this isn't an ordinary start. None only when it is known to be one: the last that Helm did to the target, not long
+        ago, was to stop it, that was seen to work, and nobody had a hold on it or opened a case since."""
+        if cmd.case_id:
+            return "a case asks for it"
+        because = "Helm isn't what stopped it"
+        if not how.ordinary_after:
+            return because
+        rows = self.db.query("SELECT c.body, a.at FROM helm_audit a JOIN helm_commands c ON c.id = a.command_id "
+                             "WHERE a.event = 'started' AND a.at >= ? AND c.id <> ? ORDER BY a.seq DESC",
+                             (iso(now() - parse_duration(how.ordinary_within)), cmd.id))
+        ran = [(Command.model_validate(loads(r["body"])), str(r["at"])) for r in rows]
+        own = next((i for i, (c, _) in enumerate(ran) if c.target == cmd.target), len(ran))
+        ran = ran[:own + 1]  # what came before its own last one doesn't matter
+        same = await self._one_thing(cmd.target, [c.target for c, _ in ran])
+        if None in same:
+            return f"Helm can't tell what was done to {cmd.target} by another id"
+        last, at = next(((c, at) for (c, at), s in zip(ran, same, strict=True) if s), (None, ""))
+        if last is None or last.state is not CommandState.SUCCEEDED or not how.ordinary(last):
+            return because
+        seen = last.confirmation  # a stop of what stood still already stopped nothing, as after a trip
+        if seen is None or seen.state is not ConfirmState.CONFIRMED or seen.already or not (
+                seen.was is not None and any(same_value(seen.was, v) for v in how.running)):
+            return "Helm didn't see that its stop is what stopped it"
+        unreal = cmd.site in self.exercises()
+        since = [h for h in self.holds.since(at) if h.only_at in (None, cmd.site)
+                 and not (unreal and h.only_at is None and h.site not in (EVERYWHERE, cmd.site))]
+        if any(h.site and (cmd.site is None or h.site in (EVERYWHERE, cmd.site)) for h in since):
+            return "it was on hold since it was stopped"
+        if any(s is not False for s in await self._one_thing(cmd.target, [str(h.target) for h in since if h.target])):
+            return "it was on hold since it was stopped"
+        work = [str(h.target) for h in since if h.for_work]
+        if work and (any(p is not False for p in await self._parts(cmd.target, work))
+                     or any(s != "" for s in await self._started_by(cmd.target, work, how.fed_by))):
+            return "somebody worked there since it was stopped"
+        return None
+
+    async def _one_thing(self, target: str, others: list[str]) -> list[bool | None]:
+        """Whether each id is the target's, also since a merge. None when that can't be told."""
+        ids = [i for i in dict.fromkeys(others) if i != target]
+        said = dict(zip(ids, await self._merged(target, ids), strict=True)) if ids else {}
+        return [o == target or said[o] for o in others]
+
+    async def _started_by(self, target: str, worked_on: list[str], fed_by: list[str]) -> list[str | None]:
+        """How starting a target would start what each of these is: it is part of the target, or is fed by it. Empty when it
+        wouldn't, and None when that can't be told. Asked of Lattice each time."""
+        if self.finder is None:
+            return [None] * len(worked_on)
+        finder = self.finder
+
+        async def one(of: str) -> str | None:
+            try:
+                is_now, above = await finder.current(target), await finder.above(of)
+                if is_now in above:
+                    return f"{of} is part of {target}"
+                return f"{target} feeds it" if fed_by and is_now in await finder.feeding(of, fed_by) else ""
+            except Exception as e:
+                log.warning("can't tell what feeds %s (%s), so a hold for work on it stops %s too", of, type(e).__name__, target)
+                return None
+
+        return list(await asyncio.gather(*(one(of) for of in worked_on)))
+
+    def _unchecked(self, restart: Restarting, checked: Sequence[str]) -> list[str]:
+        return [f"{c.says} ({c.id})" for c in restart.checks if c.id not in checked]
 
     # -- the catalog -----------------------------------------------------------------------------------------
     async def _resolve(self, cmd: Command, thing: Target | None = None) -> tuple[CatalogAction, Target]:
@@ -690,7 +788,7 @@ class HelmService:
     async def _not_for(self, cmd: Command, why: str) -> dict[str, Any]:
         """The preview of a catalog action that has no call here."""
         return {"allowed": False, "reasons": [*(await self.held(cmd)).reasons, why], "policy": None, "approvals_needed": None,
-                "own_approval": False, "adapter": None, "would": None, "expected": None, "call": None}
+                "own_approval": False, "restart": None, "adapter": None, "would": None, "expected": None, "call": None}
 
     def _effect(self, policy: Policy | None, cmd: Command, found: CatalogAction, thing: Target,
                 adapters: Expected | None) -> Expected | None:
@@ -779,10 +877,8 @@ class HelmService:
         policy, reasons = await self._evaluate(cmd, now(), limited=False)
         params, why = narrow(policy, offer.params) if policy else (offer.params, [])
         reasons += why if offer.why_not is None else [offer.why_not]
-        return {"allowed": not reasons, "reasons": reasons, "policy": policy.name if policy else None,
-                "approvals_needed": policy.approvals if policy else None,
-                "own_approval": bool(policy and cmd.target in policy.own_approval), "expected": None,
-                "params": [p.model_dump(mode="json") for p in params]}
+        return {"allowed": not reasons, "reasons": reasons} | await self._takes(policy, cmd) | {
+                "expected": None, "params": [p.model_dump(mode="json") for p in params]}
 
     async def actions(self, target: str, by: str = "", roles: list[str] | None = None) -> list[dict[str, Any]]:
         """What ``by`` can ask of one target: the actions its adapter offers that a policy covers, each with what a preview
@@ -871,11 +967,14 @@ class HelmService:
 
     async def request(self, target: str, action: str, params: dict[str, Any] | None = None, *, requested_by: str,
                       reason: str = "", case_id: str | None = None, correlation: str | None = None,
-                      causation: str | None = None, requested_by_id: str | None = None, key: str | None = None) -> Command:
+                      causation: str | None = None, requested_by_id: str | None = None, key: str | None = None,
+                      checked: Sequence[str] = ()) -> Command:
         """Ask for a command. It runs at once if its policy needs no approvals, else waits as ``pending``.
 
         ``key`` makes asking again safe: whoever asks a second time with the same one gets the command they have, whatever
         became of it, and no other is made.
+
+        ``checked`` has the checks that a person who starts equipment again has made, by id (see ``Restart``).
 
         ``causation`` is the id of the message that directly caused the request (say, the Dispatch event a step
         acted on); a person's own request has none."""
@@ -910,6 +1009,13 @@ class HelmService:
         if policy:
             cmd.policy, cmd.approvals_needed, cmd.approvers = policy.name, policy.approvals, list(policy.approvers)
             cmd.own_approval = target in policy.own_approval
+            if restart := await self._restarting(policy, cmd):
+                cmd.restart, cmd.approvals_needed, cmd.own_approval = restart, restart.people, False
+                cmd.checked = [c.id for c in restart.checks if c.id in checked]
+                if not reason.strip():
+                    reasons.append("this starts it again, so say why it stopped and what was done about it")
+                if ActorKind.of(requested_by) is ActorKind.PERSON and (left := self._unchecked(restart, checked)):
+                    reasons.append(f"this starts it again, so check first and say so: {'; '.join(left)}")
             cmd.expires = at + parse_duration(policy.expires)
         # The correlation rule: a request caused by a case carries the case's correlation; one that nothing caused
         # starts a chain from its own requested event, so approved, running and done all carry it.
@@ -927,7 +1033,8 @@ class HelmService:
             cmd.reasons = reasons
             self._save(cmd, new=True)
             self._event(cmd, "requested", requested_by, eid=first, causation=causation, params=cmd.params, reason=reason,
-                        policy=cmd.policy, acts_on=cmd.acts_on, **({"call": cmd.call} if cmd.call else {}))
+                        policy=cmd.policy, acts_on=cmd.acts_on, **({"call": cmd.call} if cmd.call else {}),
+                        **({"checked": cmd.checked} if cmd.restart else {}))
             if reasons:
                 self._event(cmd, "blocked", "helm", reasons=reasons)
         if not reasons and cmd.approvals_needed == 0:
@@ -979,13 +1086,16 @@ class HelmService:
     @staticmethod
     def _asks(policy: Policy, cmd: Command) -> bool:
         """Whether a policy asks for other approvals than the one a command was asked for under."""
+        if cmd.restart:  # it has more than its policy's own number already
+            return policy.approvals > cmd.approvals_needed or policy.approvers != cmd.approvers
         return ((policy.approvals, policy.approvers, cmd.target in policy.own_approval)
                 != (cmd.approvals_needed, cmd.approvers, cmd.own_approval))
 
     async def approve(self, command_id: str, by: str, note: str = "", roles: list[str] | None = None,
-                      by_id: str | None = None) -> Command:
+                      by_id: str | None = None, checked: Sequence[str] = ()) -> Command:
         """Add one approval, which only a person can give. The requester can't approve their own command unless the policy
-        lists its target under ``own_approval``. Nobody it was reassigned to can, and nobody can approve twice."""
+        lists its target under ``own_approval``. Nobody it was reassigned to can, and nobody can approve twice. For one that
+        starts equipment again, ``checked`` has the checks that this person made, and it takes them all."""
         self._person(by, "approve")
         asked = self.get(command_id)
         held, site = await self.held(asked), await self._site(asked)
@@ -996,10 +1106,15 @@ class HelmService:
                 raise CommandError(f"{'; '.join(stops)}. The hold has to be lifted first: one for work by whoever placed it, any "
                                    "other by someone who may approve")
             self._not_yet(cmd, by, by_id)
+            if cmd.restart and (left := self._unchecked(cmd.restart, checked)):
+                raise CommandError(f"this starts it again, so check first and say so: {'; '.join(left)}")
+            made = [c.id for c in cmd.restart.checks] if cmd.restart else []
             cmd.site = cmd.site or site  # where it was when someone said yes to it
-            cmd.approvals.append(Approval(by=by, by_id=by_id, at=now(), note=note))
+            cmd.approvals.append(Approval(by=by, by_id=by_id, at=now(), note=note, checked=made))
             self._save(cmd)
-            approved = self._event(cmd, "approved", by, note=note, approvals=len(cmd.approvals), needed=cmd.approvals_needed)
+            said: dict[str, Any] = {"checked": made} if made else {}
+            approved = self._event(cmd, "approved", by, **said, note=note, approvals=len(cmd.approvals),
+                                   needed=cmd.approvals_needed)
         if len(cmd.approvals) >= cmd.approvals_needed:
             return await self._run(cmd, by, approved)
         return cmd
@@ -1077,8 +1192,12 @@ class HelmService:
         moved = cmd.site is not None and site != cmd.site and self._by_site
         cmd.site = cmd.site or site  # it had none to go by if no rule was for one site when it was asked for
         still = await self._still(cmd)  # first: nothing may wait between the count for the rate and the start of the command
+        again = await self._restarting(first(self.policies.policies, cmd)[0], cmd)
         policy, reasons = await self._evaluate(cmd, now(), held)
         reasons += still
+        if again and (cmd.restart is None or again.people > cmd.approvals_needed
+                      or {(c.id, c.says) for c in again.checks} - {(c.id, c.says) for c in cmd.restart.checks}):
+            reasons.append(f"starting it takes more than when this was asked for ({again.because}), so ask again")
         if policy and policy.name != cmd.policy and (policy.match.site or self._asks(policy, cmd)):
             # a yes under other rules isn't one under these, nor is one from another site's people
             reasons.append(f"it goes by policy {policy.name} now, not {cmd.policy}, so ask again")
@@ -1175,6 +1294,7 @@ class HelmService:
                 value = before[1]
                 cmd.confirmation = Confirmation(expected=cmd.expected, until=now() + parse_duration(policy.confirm.within),
                                                 since=since, before=when(value, cmd.expected) if value else None,
+                                                was=value["value"] if value and value.get("quality") == "good" else None,
                                                 already=value is not None and right(value, cmd.expected),
                                                 clock_s=clock_s(result))
             self._save(cmd)
@@ -1318,8 +1438,18 @@ class HelmService:
             out.holds += here
             out.reasons += [cause(h) + ("" if at else f" (and Helm can't tell which site {cmd.target} is at)") for h in here]
         if work := [h for h in active if h.for_work and not on(h, cmd)]:
-            for h, part in zip(work, await self._parts(cmd.target, [str(h.target) for h in work]), strict=True):
-                if part or (part is None and not (unreal and h.only_at is None)):
+            things = [str(h.target) for h in work]
+            parts = await self._parts(cmd.target, things)
+            rule = first(self.policies.policies, cmd)[0]
+            starts: list[str | None] = [""] * len(work)
+            if rule and rule.restart:  # nor is what feeds it started while somebody works on it
+                starts = await self._started_by(cmd.target, things, rule.restart.fed_by)
+            for h, part, start in zip(work, parts, starts, strict=True):
+                if part is False and start != "" and not (start is None and unreal and h.only_at is None):
+                    out.holds.append(h)
+                    out.reasons.append(cause(h) + (f" ({start})" if start else
+                                                   f" (and Helm can't tell whether {cmd.target} feeds it)"))
+                elif part or (part is None and not (unreal and h.only_at is None)):
                     out.holds.append(h)
                     out.reasons.append(cause(h) + (f" ({cmd.target} is part of it)" if part else
                                                    f" (and Helm can't tell whether {cmd.target} is part of it)"))
@@ -1432,7 +1562,21 @@ class HelmService:
         held = dict(zip((c.id for c in waiting), await asyncio.gather(*(self.held(c) for c in waiting)), strict=True))
         unreal = self.exercises()
         return [c.model_dump(mode="json") | {"exercise": c.site in unreal}
-                | {"holds": [h.model_dump(mode="json") for h in (held[c.id].holds if c.id in held else [])]} for c in commands]
+                | {"holds": [self._hold_out(h, c.site) for h in (held[c.id].holds if c.id in held else [])]} for c in commands]
+
+    def _hold_out(self, h: Hold, site: str | None) -> dict[str, Any]:
+        """A hold, and whether it takes two people to lift it for whoever placed it."""
+        if h.override_asked and now() - h.override_asked.at > OVERRIDE_WAITS:
+            h = h.model_copy(update={"override_asked": None})
+        return h.model_dump(mode="json") | ({"two_to_override": True} if self._two_to_override(h, site) else {})
+
+    def _two_to_override(self, h: Hold, site: str | None) -> bool:
+        """Whether lifting somebody else's hold for work takes two people: where a policy says what a restart takes. When nobody
+        can tell where it is, a hold of an exercise is at its site, and any other is at a real one."""
+        if not h.for_work:
+            return False
+        at, unreal = site or h.only_at, self.exercises()
+        return any(p.restart and (p.match.about(at) if at else p.match.site not in unreal) for p in self.in_force())
 
     async def shown_holds(self, holds: list[Hold]) -> list[dict[str, Any]]:
         """Holds as a caller sees them: each says whether what it is on is an ``exercise``'s."""
@@ -1444,8 +1588,9 @@ class HelmService:
                 return self.get(h.command_id).site
             return h.site or (await self._where(h.target) if h.target else None)
 
-        sites = await asyncio.gather(*(site(h) for h in holds)) if unreal else [None] * len(holds)
-        return [h.model_dump(mode="json") | {"exercise": at in unreal} for h, at in zip(holds, sites, strict=True)]
+        matters = unreal or any(p.restart for p in self.in_force())
+        sites = await asyncio.gather(*(site(h) for h in holds)) if matters else [None] * len(holds)
+        return [self._hold_out(h, at) | {"exercise": at in unreal} for h, at in zip(holds, sites, strict=True)]
 
     def exercises(self) -> set[str]:
         """The sites that aren't real."""
@@ -1549,7 +1694,9 @@ class HelmService:
         still needs its approvals.
 
         A hold for work is lifted by the person who placed it, whatever their roles. Someone else with the role can only with
-        ``override``, and ``control.hold.overridden`` says so to whoever is to be told."""
+        ``override``, and ``control.hold.overridden`` says so to whoever is to be told. Where a policy says what a ``restart``
+        takes, that takes two people: the first is kept on the hold, which stays on, and another one's ``override`` within a
+        day lifts it."""
         self._person(by, "lift a hold on")
         if not (reason := reason.strip()):
             raise CommandError("say why: lifting a hold needs its reason")
@@ -1588,6 +1735,18 @@ class HelmService:
                 if need and not have & set(need):
                     where = " at every site, or to have placed it and have one somewhere" if everything else ""
                     raise CommandError(f"lifting this hold needs one of the roles {need}{where}")
+                if hold.for_work and self._two_to_override(hold, site):
+                    was = hold.override_asked
+                    fresh = was is not None and now() - was.at <= OVERRIDE_WAITS
+                    if was is None or not fresh or _same(by, by_id, was.by, was.by_id):
+                        hold.overridden = False
+                        if fresh:
+                            return hold  # asking twice is still one person
+                        hold.override_asked = Asking(by=by, by_id=by_id, reason=reason, at=now())
+                        if not self.holds.keep(hold):
+                            raise CommandError(f"{self.holds.get(hold_id).lifted_by} lifted this hold already")
+                        self._hold_event(hold, "override_asked", by, reason, None)
+                        return hold
             hold.lifted_by, hold.lifted_by_id, hold.lifted_at, hold.lift_reason = by, by_id, now(), reason
             if not self.holds.lift(hold):
                 raise CommandError(f"{self.holds.get(hold_id).lifted_by} lifted this hold already")
@@ -1599,7 +1758,9 @@ class HelmService:
         ref = cmd.id if cmd else hold.id
         scope = {k: v for k in ("command_id", "target", "site") if (v := getattr(hold, k))}
         if hold.for_work:
-            scope |= {"for_work": True} | ({"placed_by": hold.by} if hold.overridden else {})
+            scope |= {"for_work": True} | ({"placed_by": hold.by} if hold.overridden or event == "override_asked" else {})
+            if hold.overridden and hold.override_asked:
+                scope |= {"asked_by": hold.override_asked.by}
         self.audit.append(ref, by, f"hold_{event}", {"hold_id": hold.id, **scope, "note": reason})
         target = cmd.target if cmd else hold.target
         self.outbox.record(f"hold.{event}", ref, {"hold_id": hold.id, **scope, "by": by, "reason": reason},

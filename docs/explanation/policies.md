@@ -131,7 +131,7 @@ second_person:
 
 Nothing is listed unless a site says so. Then `PUT` or `DELETE /api/setups/{site}` answers `202` with what waits when it would:
 
-- loosen a listed policy: fewer approvals, other approvers, wider limits, an interlock gone or changed, other commands, and so on
+- loosen a listed policy: fewer approvals, other approvers, wider limits, an interlock gone or changed, less of a `restart`, other commands, and so on
 - leave a listed policy out, or put another before it that could decide instead
 - give somebody a role that approves under a listed policy, or that agrees here
 - take a policy off the list, name another `role`, or call a real site an exercise
@@ -145,6 +145,37 @@ Name a `role` that people hold: with sign-in, no person may change a setup, so w
 person's own token with `may: [decide, setup]`. The list in the node's file counts at every real site, its `role` comes before a
 site's, and its own policies are changed only there. No other site can take the place of one that has such a list. Whoever can edit that file or the database isn't stopped.
 This never replaces a site's own management of change.
+
+## Starting it again
+
+`restart` is for policies that start or energize equipment. It says what [starting it again](commands.md#starting-equipment-again) takes,
+after anything but an ordinary stop:
+
+```yaml
+- name: compressors
+  match: {action: compressor.start}
+  approvers: [control-room, foreman]
+  restart:
+    checks:                              # what everyone has to have checked; these two are the default
+      clear: Everybody is clear of it
+      cause: Why it stopped is known and dealt with
+    ordinary_after: [compressor.stop]    # soon after one of these, it is an ordinary start
+    running: [running, starting]         # what its last value on Relay is while it runs
+    fed_by: [powered_by]                 # relations in Lattice from a thing to what feeds it
+```
+
+Nothing of it holds for a policy without `restart`. `restart: {}` takes the default checks, and takes every start for one that starts it again.
+
+- **Match only what starts.** A stop under the same policy would take two people as well, so give it a policy of its own.
+- **`ordinary_after`** lists actions with wildcards, as in `match`. Helm has to [see such a stop work](#confirming), so with `confirm: false`
+  on the stop every start takes two people. The value on Relay before the stop
+  has to have been one of those in `running`: one that says `tripped`, or none at all, and the stop doesn't count. It counts for `ordinary_within` (`1h`). In that time Helm doesn't notice when somebody starts it
+  by hand and it trips, so leave `ordinary_after` out where that can happen.
+- **`fed_by`** reads from the thing to its feeder: a well is `powered_by` its pad. It counts for what is in the
+  thing and what the thing is part of too, Helm follows it on to what feeds the feeder, and starting what a feeder is part of counts as
+  starting the feeder. Starting only a part of a feeder doesn't, so name what is started. A relation that the ontology doesn't have stops
+  every such start while somebody works. It covers only what Lattice says, and a thing with a hand valve that closes it off is better left out.
+- `approvals` above 1 still holds, and `expires` and the limits hold as ever.
 
 ## Rate limits
 

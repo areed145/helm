@@ -104,7 +104,7 @@ def test_a_signed_in_person_approves_as_themselves(client: Client, provider: Pro
     assert r.status_code == 201 and r.json()["requested_by"] == "agent:seer"
     cid = r.json()["id"]
     out = decide(c, cid, signed(), note="ok").json()
-    assert out["approvals"][0] | {"at": ""} == {"by": "bea", "by_id": "id-bea", "at": "", "note": "ok"}
+    assert out["approvals"][0] | {"at": ""} == {"by": "bea", "by_id": "id-bea", "at": "", "note": "ok", "checked": []}
     # roles come from the sign-in alone: adam owns the house in the config file, but not in his groups
     refused = decide(c, cid, signed("adam", groups=["guests"]))
     assert refused.status_code == 409 and "roles" in refused.json()["detail"]

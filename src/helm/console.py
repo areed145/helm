@@ -277,6 +277,9 @@ def command_view(c: Row) -> RenderableType:
         what = "this command" if h["command_id"] else h["target"] or f"everything at {h['site']}"
         who = h["by"] + (", who is working on it" if h.get("for_work") else "")
         out.append(Text(f"on hold by {who} ({what})" + (f": {h['reason']}" if h["reason"] else ""), style=WARN))
+    if c["state"] == "pending" and (again := c.get("restart")):
+        out.append(Text(f"this starts it again ({again['because']}), so whoever approves checks first:", style=WARN))
+        out += [Text(f"  {x['says']}", style=WARN) for x in again["checks"]]
     about: list[tuple[str, RenderableType]] = [("target", str(c["target"]))]
     if c.get("call"):  # what its adapter gets, for an action from the catalog
         about.insert(0, ("calls", str(c["call"])))

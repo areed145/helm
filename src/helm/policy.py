@@ -16,6 +16,10 @@ default. Everything here is configuration. What a site's setup adds is only abou
       - name: lights
         match: {action: "light.*"}
         limits: {brightness_pct: {}}     # any value; a param that isn't named here is refused
+      - name: fans
+        match: {action: "fan.start"}
+        approvers: [owners]
+        restart: {ordinary_after: [fan.stop], fed_by: [powered_by]}   # two people to start it again, unless it was just stopped
 """
 
 from __future__ import annotations
@@ -149,6 +153,44 @@ class Confirm(BaseModel):
         return self
 
 
+class Restart(BaseModel):
+    """What it takes to start equipment again, as before a lock and its tag come off (areed145/relay#866)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    checks: dict[str, str] = Field(
+        default_factory=lambda: {"clear": "Everybody is clear of it", "cause": "Why it stopped is known and dealt with"},
+        description="What whoever asks and whoever approves each have to have checked, by id, in words")
+    ordinary_after: list[str] = Field(default_factory=list, description="Actions that stop it on purpose. Soon after one that "
+                                                                        "was seen to work, with no hold and no case since, it is "
+                                                                        "an ordinary start")
+    running: list[Any] = Field(default_factory=list, description="The values that show it runs. Such a stop counts only when one "
+                                                                 "of these was there before it. Needed with ordinary_after")
+    ordinary_within: str = Field("1h", description="How long after such a stop that holds")
+    fed_by: list[str] = Field(default_factory=list, description="Relations in Lattice from a thing to what feeds it. While "
+                                                                "someone works on the thing, what feeds it isn't started either")
+
+    @model_validator(mode="after")
+    def _said(self) -> Restart:
+        if not self.checks or any(not k.strip() or not v.strip() for k, v in self.checks.items()):
+            raise ValueError("restart.checks needs at least one check, each with an id and words")
+        parse_duration(self.ordinary_within)
+        if self.ordinary_after and not self.running:
+            raise ValueError("restart.ordinary_after needs running: the values that show the equipment runs, so that stopping "
+                             "what stood still already doesn't count")
+        if any(v is None or v == "" for v in self.running):
+            raise ValueError("restart.running has an empty value")
+        if any(isinstance(v, bool) for v in self.running):  # as in confirm: YAML reads a bare on as true
+            raise ValueError("restart.running has true or false: put on, off, yes or no in quotes")
+        if bad := [r for r in self.fed_by if not r.strip() or "," in r]:
+            raise ValueError(f"restart.fed_by lists relations by name: {bad}")
+        return self
+
+    def ordinary(self, cmd: Command) -> bool:
+        """Whether a start right after this command is an ordinary one."""
+        return any(fnmatchcase(name, p) for name in cmd.names for p in self.ordinary_after)
+
+
 class Policy(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -162,6 +204,7 @@ class Policy(BaseModel):
     max_per_hour: int | None = Field(None, ge=1)
     expires: str = "1h"
     confirm: Confirm | Literal[False] = Field(default_factory=Confirm)
+    restart: Restart | None = Field(None, description="What it takes to start the equipment again; nothing more when left out")
 
     @model_validator(mode="after")
     def _own(self) -> Policy:

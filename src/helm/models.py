@@ -44,6 +44,20 @@ class Approval(BaseModel):
     by_id: str | None = Field(None, description="The sign-in provider's id for them, when they signed in")
     at: datetime
     note: str = ""
+    checked: list[str] = Field(default_factory=list, description="The checks of a restart that they say they made, by id")
+
+
+class Check(BaseModel):
+    id: str
+    says: str = Field(description="What has to be so, in words")
+
+
+class Restarting(BaseModel):
+    """What makes a command a restart of equipment, and what it takes (areed145/relay#866)."""
+
+    because: str = Field(description="Why this isn't an ordinary start")
+    checks: list[Check] = Field(description="What whoever asks, if a person, and everyone who approves have to have checked")
+    people: int = Field(description="How many people besides whoever asks have to approve")
 
 
 class Owner(BaseModel):
@@ -99,12 +113,22 @@ class Confirmation(BaseModel):
     until: datetime
     since: datetime = Field(description="When its adapter was given the command")
     before: datetime | None = Field(None, description="The time of the last value there was then; null: none, or not known")
+    was: Any | None = Field(None, description="What that value was, if Relay called it good")
     already: bool = Field(False, description="Whether that value was as expected already")
     clock_s: float = Field(0, description="How many seconds the equipment's clock is ahead of Helm's, if its adapter said so")
     ahead_s: int | None = Field(None, description="Set when a value came from the future: a clock is ahead by this or more")
     saw: Any | None = Field(None, description="The value last seen")
     at: datetime | None = Field(None, description="When it was confirmed, or given up on")
     why: str | None = None
+
+
+class Asking(BaseModel):
+    """The first of two people who want to lift somebody else's hold for work."""
+
+    by: str
+    by_id: str | None = None
+    reason: str
+    at: datetime
 
 
 class Hold(BaseModel):
@@ -122,6 +146,8 @@ class Hold(BaseModel):
     by_id: str | None = Field(None, description="The sign-in provider's id for them, when they signed in")
     reason: str = ""
     at: datetime
+    override_asked: Asking | None = Field(None, description="Somebody else who wants to lift this hold for work, where that "
+                                                            "takes two people")
     lifted_by: str | None = None
     lifted_by_id: str | None = None
     lifted_at: datetime | None = None
@@ -153,6 +179,8 @@ class Command(BaseModel):
     approvers: list[str] = Field(default_factory=list, description="Roles that may approve; empty means anyone else")
     own_approval: bool = Field(False, description="Whether the requester's own approval counts, if they have the role")
     approvals: list[Approval] = Field(default_factory=list)
+    restart: Restarting | None = Field(None, description="Set when this starts equipment again, which takes more than a start")
+    checked: list[str] = Field(default_factory=list, description="The checks that whoever asked says they made, by id")
     state: CommandState = CommandState.PENDING
     reasons: list[str] = Field(default_factory=list, description="Why it was blocked, rejected or failed")
     result: dict[str, Any] | None = None

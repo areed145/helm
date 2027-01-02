@@ -9,7 +9,7 @@ claude mcp add helm -- helm mcp -c /etc/helm/helm.yaml
 | Tool | Does |
 |---|---|
 | `policies` | The policies, in order |
-| `preview` | Dry run a command; changes nothing |
+| `preview` | Dry run a command; changes nothing. `restart` is there when it [starts equipment again](../explanation/commands.md#starting-equipment-again), which takes two people after an agent asks |
 | `request_command` | Ask for a command; it runs at once only if its policy needs no approval |
 | `get_command` | One command with its audit trail |
 | `list_projects` | The projects this Helm acts in, whether each is an exercise, and how many commands wait for approval there |

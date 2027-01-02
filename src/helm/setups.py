@@ -205,7 +205,7 @@ def warnings(cfg: Config, setup: Setup, site: str, placed: bool) -> list[str]:
     return out + [
         f"nobody holds {' or '.join(map(repr, p.approvers))}, so no one can approve under policy {p.name!r}"
         for p in setup.policies
-        if p.approvals and p.approvers and not held & set(p.approvers)
+        if (p.approvals or p.restart) and p.approvers and not held & set(p.approvers)
     ]
 
 
