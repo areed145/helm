@@ -191,10 +191,10 @@ def test_it_can_be_asked_again_after_another_change() -> None:
 
 
 def test_taking_a_site_down_waits_and_the_file_lists_too() -> None:
-    svc = ready(second_person={"policies": ["lights"], "role": "boss"})
+    svc = ready(second_person={"policies": ["lights"], "role": "head"}, roles={"jo": ["head"]})
     with pytest.raises(Asked) as e:
         svc.take_down("pad", "adam", why="Closed")
-    svc.agree(e.value.waiting.id, "sam")
+    svc.agree(e.value.waiting.id, "jo")
     assert svc.setups.rows() == []
     plain = node(bare(second_person={"policies": ["lights"]}))
     body = {"policies": [LIGHTS | {"approvals": 1}]}
